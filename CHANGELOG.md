@@ -1,6 +1,6 @@
 ## 5.1.2 (Unreleased)
 
-- Show administrators a Polish or English migration notice on the standalone Dashboard card even if the integration is loaded, since an existing Dashboard resource may still serve the card; keep resources during verification.
+- Notify administrators in Polish or English that YAML Checker will move from Dashboard to Integration in the default HACS catalog. Keep the existing card and resource until the integration and new card are verified; guidance remains visible when both coexist.
 
 ## 5.1.1 (2026-10-30)
 
