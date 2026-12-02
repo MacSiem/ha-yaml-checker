@@ -19,13 +19,15 @@ jobs:
           - core: '2025.2.0'
             python: '3.13'
             harness: '0.13.210'
-          - core: '2026.10.1'
+            package: 'pytest-homeassistant-custom-component'
+          - core: '2026.11.3'
             python: '3.14'
-            harness: '0.13.372'
-          - core: '2026.10.0b7'
+            harness: '2026.11.3'
+            package: 'pytest-homeassistant'
+          - core: '2026.12.0b5'
             python: '3.14'
-            harness: '0.13.372'
-            override_core: true
+            harness: '2026.12.0b5'
+            package: 'pytest-homeassistant'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,12 +35,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install Home Assistant test harness
         run: |
-          pip install "pytest-homeassistant-custom-component==${{ matrix.harness }}"
-          # The newest upstream fixtures pin stable HA. Exercise the real latest
-          # published beta explicitly, retaining its real version assertion.
-          if [ '${{ matrix.override_core }}' = 'true' ]; then
-            pip install 'homeassistant==${{ matrix.core }}'
-          fi
+          pip install "${{ matrix.package }}==${{ matrix.harness }}"
           python - <<'PYVER'
           from homeassistant.const import __version__
           assert __version__ == '${{ matrix.core }}', __version__
@@ -56,3 +53,6 @@ jobs:
           )
       - name: Integration inside a real Home Assistant core
         run: python -m pytest tests_ha -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -p no:cacheprovider
+
+      - name: Python source regression tests
+        run: python -m unittest discover -s tests -p "test*.py"

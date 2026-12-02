@@ -114,9 +114,9 @@ includes reviewed check reports. To install the integration:
 
 Keep the working Dashboard plugin, its resource and existing card configuration
 while installing the integration manually. First update the standalone card to
-5.1.1 and reload the browser: storage-mode dashboards reuse the existing matching
+the same release as the integration and reload the browser: storage-mode dashboards reuse the existing matching
 resource, so that resource must serve the current card. Verify that the integration
-is loaded, the card displays 5.1.1 and pasted YAML has a separate HA parser result
+is loaded, the card displays the installed release version and pasted YAML has a separate HA parser result
 before retiring the old plugin. The public 5.0.0 package remains the rollback
 baseline. The default catalog category migration is still under review; a category
 change alone is not a verified installation or migration.
@@ -125,6 +125,22 @@ Without an existing card resource, storage mode creates one versioned module.
 YAML resource mode loads the bundled module automatically; existing YAML card
 definitions remain valid. After any frontend update, reload the browser to use
 the new module. Removing the integration removes only its owned panel/resource.
+
+### Upgrade and removal
+
+Back up your Home Assistant configuration before upgrading. Update the integration
+through its original installation method, restart Home Assistant and reload the
+browser. Check the version badge and run a scan; an incomplete or unreadable scan
+is not a pass. Existing dashboard cards and unrelated resources are retained.
+If a separate Dashboard resource is still installed, update it to the same
+release: it takes precedence over the bundled card.
+
+To remove the integration, remove its config entry in Devices & services, then
+uninstall it through HACS or remove its manually installed component directory
+and restart Home Assistant. The integration removes its own panel and resource;
+it does not remove a separate Dashboard plugin, its resource, or dashboard cards.
+Remove those separately only if you no longer need them. To roll back, reinstall
+the previous integration package and matching card, restart and reload the browser.
 
 ### Editing a card with a draft
 

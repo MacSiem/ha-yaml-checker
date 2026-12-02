@@ -2499,7 +2499,7 @@ ${_RESPONSIVE_CONTROL_CSS}
         <div class="card-header" style="flex-wrap:wrap">
           <span class="card-title-icon">🔍</span>
           <h2>${this._esc(this._config.title || "YAML Checker")}</h2>
-          <span class="version-badge">v5.1.1</span>
+          <span class="version-badge">v5.3.0</span>
           <button type="button" id="btn-export-report" ${this._config.compact === true ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
           <button type="button" id="btn-guide" class="btn btn-secondary" ${this._config.compact === true ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>

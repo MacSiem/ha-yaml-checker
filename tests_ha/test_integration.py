@@ -10,7 +10,10 @@ import pytest
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ImportError:
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ha_yaml_checker import frontend as yaml_frontend
 from custom_components.ha_yaml_checker import websocket_api as yaml_ws

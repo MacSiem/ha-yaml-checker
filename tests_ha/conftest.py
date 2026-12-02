@@ -2,7 +2,12 @@
 
 import pytest
 
-pytest_plugins = "pytest_homeassistant_custom_component"
+try:
+    import pytest_homeassistant  # noqa: F401
+except ImportError:
+    pytest_plugins = "pytest_homeassistant_custom_component"
+else:
+    pytest_plugins = "pytest_homeassistant"
 
 
 @pytest.fixture(autouse=True)
