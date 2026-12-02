@@ -16,6 +16,7 @@ for (const language of ['en', 'pl']) {
       const notices = () => card.shadowRoot.querySelectorAll('[data-migration-notice]');
       card.hass = hass;
       assert.equal(notices().length, 1);
+      assert.match(notices()[0].textContent, language === 'pl' ? /domyślnym katalogu HACS z kategorii Dashboard do Integration/ : /move from Dashboard to Integration in the default HACS catalog/);
       assert.match(notices()[0].textContent, language === 'pl' ? /Instrukcja migracji/ : /Migration instructions/);
       card.hass = { ...hass, states: { 'sensor.test': { state: '1' } } };
       assert.equal(notices().length, 1);
