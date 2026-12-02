@@ -147,3 +147,30 @@ async def test_yaml_module_unload_preserves_foreign_module_and_reload(hass, monk
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert owned in hass.data[frontend.DATA_EXTRA_MODULE_URL].urls
+
+
+async def test_scan_entities_and_repairs_follow_real_results(hass, monkeypatch):
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+    from homeassistant.helpers import issue_registry as ir
+
+    monkeypatch.setattr(yaml_coordinator, "scan_files", lambda _: {"files": [
+        {"file": "configuration.yaml", "status": "fail"}]})
+    entry = await _setup(hass)
+    manager = entry.runtime_data.coordinator
+    assert manager.problem is True
+    assert manager.last_checked is not None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, yaml_coordinator.ISSUE_ID)
+    assert any(state.state == "on" for state in hass.states.async_all("binary_sensor") if state.entity_id.startswith("binary_sensor.yaml_checker"))
+    await manager.async_scan(lambda _: {"files": [{"file": "configuration.yaml", "status": "skipped", "reason": "read_error"}]})
+    assert manager.problem is None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, yaml_coordinator.ISSUE_ID)
+    await manager.async_scan(lambda _: {"files": [{"file": "configuration.yaml", "status": "pass"}]})
+    assert manager.problem is False
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, yaml_coordinator.ISSUE_ID)
+
+
+async def test_scan_state_stays_unknown_before_first_attempt(hass):
+    from custom_components.ha_yaml_checker.coordinator import ScanCoordinator
+    manager = ScanCoordinator(hass)
+    assert manager.problem is None
+    assert manager.last_checked is None

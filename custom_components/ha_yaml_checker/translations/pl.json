@@ -1,4 +1,43 @@
 {
-  "config": {"step": {"user": {"title": "YAML Checker", "description": "Dodaj panel i kartę YAML Checker do analizy tylko do odczytu."}}},
-  "options": {"step": {"init": {"title": "Opcje YAML Checker", "data": {"show_panel": "Pokaż panel boczny"}}}}
+  "config": {
+    "step": {
+      "user": {
+        "title": "YAML Checker",
+        "description": "Dodaj panel i kartę YAML Checker do analizy tylko do odczytu."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opcje YAML Checker",
+        "data": {
+          "show_panel": "Pokaż panel boczny"
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "configuration_problem": {
+        "name": "Problem konfiguracji"
+      }
+    },
+    "sensor": {
+      "last_checked": {
+        "name": "Ostatnie sprawdzenie"
+      }
+    },
+    "button": {
+      "check": {
+        "name": "Sprawdź"
+      }
+    }
+  },
+  "issues": {
+    "yaml_syntax_error": {
+      "title": "Błąd składni YAML",
+      "description": "Skan plików wykrył błąd składni. Otwórz YAML Checker, sprawdź wynik, popraw plik i uruchom skan ponownie."
+    }
+  }
 }
