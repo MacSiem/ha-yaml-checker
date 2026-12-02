@@ -1571,16 +1571,13 @@ class HAYamlChecker extends HTMLElement {
   }
 
   setConfig(config) {
+    if (JSON.stringify(this._config) === JSON.stringify(config || {})) return;
     this._invalidateReportSource();
     this._config = config || {};
-    // Load persisted UI state
-    try {
-      const _saved = localStorage.getItem('ha-tools-yaml-checker-settings');
-      if (_saved) {
-        const _s = JSON.parse(_saved);
-        if (_s._activeTab) this._activeTab = _s._activeTab;
-      }
-    } catch(e) { console.debug('[ha-yaml-checker] caught:', e); }
+    const tabs = ['config-check','entity-validator','file-scanner','paste-validate','template-tester','common-issues'];
+    const requested = tabs.includes(this._config.default_tab) ? this._config.default_tab : 'config-check';
+    if (this._config.default_tab !== undefined && this._configuredTab !== requested) this._activeTab = requested;
+    this._configuredTab = requested;
     if (this._hass) this._render();
   }
 
@@ -1759,11 +1756,11 @@ class HAYamlChecker extends HTMLElement {
         return [{ message: JSON.stringify(raw) }];
       };
       this._checkResult = {
-        ok: result.result === 'valid' ? true : result.result === 'invalid' ? false : null,
+        ok: result.result === 'valid' && !parseMessages(rawErrors).length ? true : result.result === 'invalid' || parseMessages(rawErrors).length ? false : null,
         errors: parseMessages(rawErrors),
         warnings: parseMessages(rawWarnings),
         raw: result,
-        ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')),
+        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
       };
     } catch (e) {
       if (!context.current()) return;
@@ -1771,7 +1768,7 @@ class HAYamlChecker extends HTMLElement {
         ok: null,
         errors: [],
         warnings: [],
-        ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')),
+        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
         note: this._lang === 'pl' ? 'Nie udało się uruchomić natywnej walidacji HA; wynik nieznany.' : 'Home Assistant validation could not run; result unknown.',
         apiError: true,
       };
@@ -1966,11 +1963,11 @@ class HAYamlChecker extends HTMLElement {
         sceneRefs,
         inputRefs,
         checkedCount: new Set(checked).size,
-        ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')),
+        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
       };
     } catch (e) {
       if (!context.current()) return;
-      this._entityResult = { error: this._errorMessage(e), ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')) };
+      this._entityResult = { error: this._errorMessage(e), ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) };
     }
 
     this._finishReport(reportToken, this._entityResult);
@@ -2049,7 +2046,7 @@ class HAYamlChecker extends HTMLElement {
         configDir: configInfo.config_dir || '?',
         components: configInfo.components ? configInfo.components.length : '?',
         unit: configInfo.unit_system ? configInfo.unit_system.length_unit || 'km' : '?',
-        ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')),
+        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
         fileSyntaxAvailable: scannedFiles !== null,
         files: HAYamlChecker.KEY_FILES.map(f => ({ ...f, status: scannedFiles?.get(f.path)?.status || 'unknown',
           reason: scannedFiles?.get(f.path)?.reason, line: scannedFiles?.get(f.path)?.line,
@@ -2059,7 +2056,7 @@ class HAYamlChecker extends HTMLElement {
       if (!context.current()) return;
       this._scanResult = {
         files: HAYamlChecker.KEY_FILES.map(f => ({ ...f, status: 'unknown' })),
-        ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')),
+        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
         error: this._errorMessage(e),
       };
     }
@@ -2086,11 +2083,11 @@ class HAYamlChecker extends HTMLElement {
     try {
       const result = await hass.callApi('POST', 'template', { template });
       if (sequence !== this._templateCheckSeq) return;
-      this._templateResult = { ok: true, value: result, ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')) };
+      this._templateResult = { ok: true, value: result, ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) };
     } catch (e) {
       if (!context.current()) return;
       if (sequence !== this._templateCheckSeq) return;
-      this._templateResult = { ok: false, error: this._errorMessage(e), ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')) };
+      this._templateResult = { ok: false, error: this._errorMessage(e), ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) };
     }
 
     this._finishReport(reportToken, this._templateResult);
@@ -2491,6 +2488,7 @@ ${this._css()}
         }
 
 ${_RESPONSIVE_CONTROL_CSS}
+:host .tabs.compact-hidden, :host .tabs.compact-hidden + .ht-tab-picker { display:none !important; }
 </style>${this._html()}`
     this._attachEvents();
     _bindResponsiveTabs(this, tabFocus);
@@ -2502,11 +2500,11 @@ ${_RESPONSIVE_CONTROL_CSS}
           <span class="card-title-icon">🔍</span>
           <h2>${this._esc(this._config.title || "YAML Checker")}</h2>
           <span class="version-badge">v5.1.1</span>
-          <button type="button" id="btn-export-report" class="btn" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
-        
+          <button type="button" id="btn-export-report" ${this._config.compact === true ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
+          <button type="button" id="btn-guide" class="btn btn-secondary" ${this._config.compact === true ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>
-        <div class="tabs" id="tabs" role="tablist">
-          ${['config-check','entity-validator','file-scanner','paste-validate','template-tester','common-issues'].map(t => `
+        <div class="tabs ${this._config.compact === true ? 'compact-hidden' : ''}" id="tabs" role="tablist">
+          ${['config-check','entity-validator','file-scanner','paste-validate','template-tester'].map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{
                 'config-check': this._lang === 'pl' ? 'Sprawdzanie konfiguracji' : 'Config Check',
                 'entity-validator': this._lang === 'pl' ? 'Walidator encji' : 'Entity Validator',
@@ -2526,8 +2524,8 @@ ${_RESPONSIVE_CONTROL_CSS}
             </button>
           `).join('')}
         </div>
-        <div id="tab-content">${this._renderTabContent()}</div>
-        ${this._hass?.user?.is_admin && this._config?.show_support !== false && !this._supportDismissed() ? `<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline">${this._lang === 'pl' ? 'Opcjonalne wsparcie HA Tools' : 'Optional support for HA Tools'}</a><button type="button" class="support-dismiss" aria-label="${this._lang === 'pl' ? 'Ukryj odnośnik wsparcia' : 'Dismiss support link'}" style="margin-left:auto;padding:2px 6px;min-height:44px;min-width:44px;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button></div>` : ''}
+        <div id="tab-content">${this._config.compact === true ? this._renderConfigCheck() : this._renderTabContent()}</div>
+        ${this._config.compact !== true && this._hass?.user?.is_admin && this._config?.show_support !== false && !this._supportDismissed() ? `<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline">${this._lang === 'pl' ? 'Opcjonalne wsparcie HA Tools' : 'Optional support for HA Tools'}</a><button type="button" class="support-dismiss" aria-label="${this._lang === 'pl' ? 'Ukryj odnośnik wsparcia' : 'Dismiss support link'}" style="margin-left:auto;padding:2px 6px;min-height:44px;min-width:44px;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button></div>` : ''}
       </div>
     `;
   }
@@ -2550,10 +2548,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     const adminHint = this._lang === 'pl' ? 'Sprawdzenie konfiguracji HA wymaga konta administratora.' : 'Checking the Home Assistant configuration requires an administrator account.';
     return `
       <div class="tab-pane active" data-tab="config-check">
-        <div class="info-box">
-          <span class="info-icon">ℹ️</span>
-          <div>${this._t.checkConfigInfo}</div>
-        </div>
+        ${this._config.compact === true ? '' : `<div class="info-box"><span class="info-icon">ℹ️</span><div>${this._t.checkConfigInfo}</div></div>`}
         ${this._checkLoading ? '<div class="loading-wrap"><div class="spinner"></div> ' + this._t.checkingConfig + '</div>' : ''}
         ${!admin ? '<div class="info-box" role="status">' + adminHint + '</div>' : ''}
         ${admin && !this._checkLoading && !r ? '<div class="empty-hint">' + this._t.clickToCheck + '</div>' : ''}
@@ -2587,7 +2582,6 @@ ${_RESPONSIVE_CONTROL_CSS}
       ${r.warnings.length ? `<div class="issue-section"><h3>${this._t.warnings} (${r.warnings.length})</h3>
         ${r.warnings.map(w => `<div class="issue-item warning"><span class="issue-icon">⚠️</span><div>${this._esc(w.message || JSON.stringify(w))}</div></div>`).join('')}
       </div>` : ''}
-      ${r.ok === true && !r.errors.length && !r.warnings.length ? `<div class="all-good">✅ ${this._t.allOk}</div>` : ''}
     `;
   }
 
@@ -2883,7 +2877,7 @@ ${_RESPONSIVE_CONTROL_CSS}
   }
 
   _refreshTab(tab) {
-    if (this._activeTab === tab) this._updateTab(tab);
+    if (this._activeTab === tab || (this._config.compact === true && tab === 'config-check')) this._updateTab(tab);
   }
 
   _updateTab(tab) {
@@ -2892,7 +2886,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     if (!content) { this._render(); return; }
     this._activeTab = tab;
     history.replaceState(null, '', location.pathname + '#' + this._toolId + '/' + this._activeTab);
-    try { localStorage.setItem('ha-tools-yaml-checker-settings', JSON.stringify({ _activeTab: this._activeTab })); } catch(e) { console.debug('[ha-yaml-checker] caught:', e); }
+    try { localStorage.setItem('ha-tools-yaml-checker-settings', JSON.stringify({ _activeTab: this._activeTab })); } catch (_) {}
     // Update tab buttons
     this.shadowRoot.querySelectorAll('.tab-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.tab === tab);
@@ -2903,7 +2897,11 @@ ${_RESPONSIVE_CONTROL_CSS}
     const editor = active?.id === 'yaml-input' || active?.id === 'template-input';
     const selection = editor ? {id: active.id, start: active.selectionStart,
       end: active.selectionEnd, direction: active.selectionDirection, scrollTop: active.scrollTop} : null;
-    content.innerHTML = this._renderTabContent();
+    const priorHeight = content.getBoundingClientRect().height;
+    const refresh = this._activeTab === tab && (this._checkLoading || this._scanLoading || this._entityLoading || this._templateLoading);
+    content.innerHTML = this._config.compact === true ? this._renderConfigCheck() : this._renderTabContent();
+    if (refresh && priorHeight) content.style.minHeight = `${priorHeight}px`;
+    else content.style.minHeight = '';
     this._attachEventListeners();
     if (selection) {
       const current = this.shadowRoot.getElementById(selection.id);
@@ -2918,6 +2916,7 @@ ${_RESPONSIVE_CONTROL_CSS}
   }
 
   _attachEvents() {
+    this.shadowRoot.querySelector('#btn-guide')?.addEventListener('click', () => this._updateTab('common-issues'));
     this.shadowRoot.querySelector('#btn-export-report')?.addEventListener('click', event => this._openYamlReport(event.currentTarget));
     this.shadowRoot.querySelector('.support-dismiss')?.addEventListener('click', () => {
       try { localStorage.setItem('ha-yaml-checker-support-dismissed', '1'); } catch (_) {}
@@ -3039,7 +3038,9 @@ ${_RESPONSIVE_CONTROL_CSS}
       .info-box code { background: rgba(0,0,0,0.07); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
       .note-box { padding: 10px 14px; background: rgba(59,130,246,0.06); border: 1px solid rgba(59,130,246,0.2); border-radius: 8px; font-size: 12px; color: var(--text-secondary); margin: 8px 0; }
       .btn { padding: 10px 18px; border: none; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600; transition: all 0.2s; display: inline-flex; align-items: center; gap: 6px; }
-      .btn-primary { background: var(--primary); color: white; }
+      .btn-primary { background: #1d4ed8; color: #fff; }
+      [hidden] { display:none !important; }
+      .btn-secondary { background: transparent; color: var(--primary-text-color,#1e293b); border: 1px solid var(--divider-color,#64748b); }
       .btn-primary:hover { opacity: 0.9; }
       .btn-sm { padding: 5px 10px; font-size: 12px; background: rgba(0,0,0,0.05); color: var(--text); border-radius: 6px; border: none; cursor: pointer; }
       .btn-sm:hover { background: rgba(0,0,0,0.1); }
