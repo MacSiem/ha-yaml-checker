@@ -1,4 +1,4 @@
-/* HA Tools split — ha-yaml-checker v5.1.1 (2026-10-30) — single-tool standalone repo */
+/* HA Tools split — ha-yaml-checker v5.3.0 (unreleased) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -520,7 +520,7 @@ const haToolsPersistence = { _cache: {}, _hass: null, setHass(h) { this._hass = 
 const _esc = ((s) => String(s == null ? '' : s).replace(/[&<>"\']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
 
 /**
- * HA YAML Checker v5.1.1
+ * HA YAML Checker v5.3.0
  * Advanced YAML validator for Home Assistant configuration files.
  * Part of HA Tools Panel - Debug category
  * Author: Jeff (AI) for MacSiem
@@ -2503,6 +2503,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           <button type="button" id="btn-export-report" ${this._config.compact === true ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
           <button type="button" id="btn-guide" class="btn btn-secondary" ${this._config.compact === true ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>
+        ${this._hass?.user?.is_admin === true ? `<div class="info-box" role="status" data-migration-notice>${this._lang === 'pl' ? 'YAML Checker przejdzie w domyślnym katalogu HACS z kategorii Dashboard do Integration. Zachowaj obecną kartę i zasób, aż sprawdzisz działanie integracji i nowej karty zgodnie z instrukcją.' : 'YAML Checker will move from Dashboard to Integration in the default HACS catalog. Keep the existing card and resource until you have verified the integration and new card using the instructions.'} <a href="https://github.com/MacSiem/ha-yaml-checker#installation" target="_blank" rel="noopener noreferrer">${this._lang === 'pl' ? 'Instrukcja migracji' : 'Migration instructions'}</a></div>` : ''}
         <div class="tabs ${this._config.compact === true ? 'compact-hidden' : ''}" id="tabs" role="tablist">
           ${['config-check','entity-validator','file-scanner','paste-validate','template-tester'].map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{
