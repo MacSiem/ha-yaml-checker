@@ -1,4 +1,4 @@
-/* HA Tools split — ha-yaml-checker v5.1.1 (2026-10-30) — single-tool standalone repo */
+/* HA Tools split — ha-yaml-checker v5.1.2 (2026-10-30) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -520,7 +520,7 @@ const haToolsPersistence = { _cache: {}, _hass: null, setHass(h) { this._hass = 
 const _esc = ((s) => String(s == null ? '' : s).replace(/[&<>"\']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
 
 /**
- * HA YAML Checker v5.1.1
+ * HA YAML Checker v5.1.2
  * Advanced YAML validator for Home Assistant configuration files.
  * Part of HA Tools Panel - Debug category
  * Author: Jeff (AI) for MacSiem
@@ -2501,11 +2501,11 @@ ${_RESPONSIVE_CONTROL_CSS}
         <div class="card-header" style="flex-wrap:wrap">
           <span class="card-title-icon">🔍</span>
           <h2>${this._esc(this._config.title || "YAML Checker")}</h2>
-          <span class="version-badge">v5.1.1</span>
+          <span class="version-badge">v5.1.2</span>
           <button type="button" id="btn-export-report" class="btn" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
         
         </div>
-        ${this._hass?.user?.is_admin === true && !this._hass?.config?.components?.includes('ha_yaml_checker') ? `<div class="info-box" role="status" data-migration-notice>${this._lang === 'pl' ? 'YAML Checker jest teraz dostępny także jako integracja. Zachowaj obecną kartę i zasób do czasu sprawdzenia migracji.' : 'YAML Checker is also available as an integration. Keep the existing card and resource until you have verified the migration.'} <a href="https://github.com/MacSiem/ha-yaml-checker#installation" target="_blank" rel="noopener noreferrer">${this._lang === 'pl' ? 'Instrukcja migracji' : 'Migration instructions'}</a></div>` : ''}
+        ${this._hass?.user?.is_admin === true ? `<div class="info-box" role="status" data-migration-notice>${this._lang === 'pl' ? 'YAML Checker jest teraz dostępny także jako integracja. Zachowaj obecną kartę i zasób do czasu sprawdzenia migracji.' : 'YAML Checker is also available as an integration. Keep the existing card and resource until you have verified the migration.'} <a href="https://github.com/MacSiem/ha-yaml-checker#installation" target="_blank" rel="noopener noreferrer">${this._lang === 'pl' ? 'Instrukcja migracji' : 'Migration instructions'}</a></div>` : ''}
         <div class="tabs" id="tabs" role="tablist">
           ${['config-check','entity-validator','file-scanner','paste-validate','template-tester','common-issues'].map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{

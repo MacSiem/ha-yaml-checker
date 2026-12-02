@@ -1,6 +1,6 @@
-## Unreleased
+## 5.1.2 (Unreleased)
 
-- Show administrators a Polish or English migration notice on the standalone Dashboard card until the integration is loaded; keep existing card resources during verification.
+- Show administrators a Polish or English migration notice on the standalone Dashboard card even if the integration is loaded, since an existing Dashboard resource may still serve the card; keep resources during verification.
 
 ## 5.1.1 (2026-10-30)
 
