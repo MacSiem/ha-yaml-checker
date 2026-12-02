@@ -1,8 +1,12 @@
-## 5.3.0 (unreleased)
+## 5.3.0 (Unreleased)
 
 - Add file scan status entities and repairs, with explicit incomplete and unreadable results.
 - Improve card navigation and status presentation.
 - Run Python regressions and integration tests against the minimum supported Home Assistant, current stable and beta.
+
+## 5.1.2 (Unreleased)
+
+- Notify administrators in Polish or English that YAML Checker will move from Dashboard to Integration in the default HACS catalog. Keep the existing card and resource until the integration and new card are verified; guidance remains visible when both coexist.
 
 ## 5.1.1 (2026-10-30)
 
