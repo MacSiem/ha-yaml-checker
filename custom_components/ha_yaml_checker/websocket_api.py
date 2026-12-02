@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any
-from pathlib import Path
 
 import voluptuous as vol
 
@@ -56,6 +55,7 @@ async def ws_scan_files(
     """Read only the allowlisted top-level files in an executor."""
     if not _available(hass, connection, msg):
         return
-    result = await hass.async_add_executor_job(scan_files, Path(hass.config.config_dir))
+    entry = next(entry for entry in hass.config_entries.async_entries(DOMAIN) if entry.state is ConfigEntryState.LOADED)
+    result = await entry.runtime_data.coordinator.async_scan(scan_files, lambda: connection.user.is_admin and entry.state is ConfigEntryState.LOADED)
     if _available(hass, connection, msg):
         connection.send_result(msg["id"], result)
