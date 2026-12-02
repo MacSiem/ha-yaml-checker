@@ -112,13 +112,13 @@ includes reviewed check reports. To install the integration:
 4. Open the administrator sidebar at `/yaml-checker` or keep your dashboard
    card. HA 2025.2 or later is required.
 
-The standalone card shows administrators a migration notice until the integration is loaded.
+The card shows administrators migration guidance, including when the integration is loaded: an existing Dashboard resource can still supply the card.
 
 Keep the working Dashboard plugin, its resource and existing card configuration
 while installing the integration manually. First update the standalone card to
-5.1.1 and reload the browser: storage-mode dashboards reuse the existing matching
+5.1.2 and reload the browser: storage-mode dashboards reuse the existing matching
 resource, so that resource must serve the current card. Verify that the integration
-is loaded, the card displays 5.1.1 and pasted YAML has a separate HA parser result
+is loaded, the card displays 5.1.2 and pasted YAML has a separate HA parser result
 before retiring the old plugin. The public 5.0.0 package remains the rollback
 baseline. The default catalog category migration is still under review; a category
 change alone is not a verified installation or migration.

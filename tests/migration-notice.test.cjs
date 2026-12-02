@@ -20,7 +20,7 @@ for (const language of ['en', 'pl']) {
       card.hass = { ...hass, states: { 'sensor.test': { state: '1' } } };
       assert.equal(notices().length, 1);
       card.hass = { ...hass, config: { components: ['ha_yaml_checker'] } };
-      assert.equal(notices().length, 0);
+      assert.equal(notices().length, 1);
       card.hass = { ...hass, user: { is_admin: false } };
       assert.equal(notices().length, 0);
     } finally { dom.window.close(); }
