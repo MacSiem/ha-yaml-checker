@@ -1,3 +1,9 @@
+## 5.3.0 (unreleased)
+
+- Add file scan status entities and repairs, with explicit incomplete and unreadable results.
+- Improve card navigation and status presentation.
+- Run Python regressions and integration tests against the minimum supported Home Assistant, current stable and beta.
+
 ## 5.1.1 (2026-10-30)
 
 - Mark a configuration file as skipped (could not read the file) when it was read only in part or changed while it was read. 5.1.0 could report a valid prefix as a passed syntax check.
