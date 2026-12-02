@@ -52,7 +52,10 @@ jobs:
           PY
           )
       - name: Integration inside a real Home Assistant core
-        run: python -m pytest tests_ha -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -p no:cacheprovider
+        # Core must install its HTTP client aliases before pytest loads third-party plugins.
+        run: >-
+          python -c 'import homeassistant; import pytest; raise SystemExit(pytest.console_main())'
+          tests_ha -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function -p no:cacheprovider
 
       - name: Python source regression tests
         run: python -m unittest discover -s tests -p "test*.py"
