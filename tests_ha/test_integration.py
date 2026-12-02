@@ -177,3 +177,57 @@ async def test_scan_state_stays_unknown_before_first_attempt(hass):
     manager = ScanCoordinator(hass)
     assert manager.problem is None
     assert manager.last_checked is None
+
+
+async def test_paste_policy_only_grants_pasted_text_and_revokes(hass, hass_ws_client, hass_read_only_access_token):
+    from custom_components.ha_yaml_checker.const import CONF_ALLOW_USER_PASTE_CHECK
+    entry = await _setup(hass)
+    client = await hass_ws_client(hass, hass_read_only_access_token)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/check_syntax", "yaml": "x: yes"})
+    assert (await client.receive_json())["error"]["code"] == "unauthorized"
+    hass.config_entries.async_update_entry(entry, options={CONF_ALLOW_USER_PASTE_CHECK: True})
+    await hass.async_block_till_done()
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/check_syntax", "yaml": "x: yes"})
+    assert (await client.receive_json())["result"]["status"] == "valid"
+    await client.send_json({"id": 3, "type": f"{DOMAIN}/scan_files"})
+    assert (await client.receive_json())["error"]["code"] == "unauthorized"
+    hass.config_entries.async_update_entry(entry, options={CONF_ALLOW_USER_PASTE_CHECK: False})
+    await hass.async_block_till_done()
+    await client.send_json({"id": 4, "type": f"{DOMAIN}/check_syntax", "yaml": "x: yes"})
+    assert (await client.receive_json())["error"]["code"] == "unauthorized"
+
+
+async def test_button_context_and_automation(hass, hass_admin_user, hass_read_only_user, monkeypatch):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import HomeAssistantError
+    from custom_components.ha_yaml_checker.button import CheckButton
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+    monkeypatch.setattr(yaml_coordinator, "scan_files", lambda _: {"files": [{"file": "configuration.yaml", "status": "pass"}]})
+    entry = await _setup(hass)
+    button = CheckButton(entry)
+    button.hass = hass
+    button._context = Context(user_id=hass_read_only_user.id)
+    with pytest.raises(HomeAssistantError):
+        await button.async_press()
+    button._context = Context(user_id=hass_admin_user.id)
+    await button.async_press()
+    button._context = Context()
+    await button.async_press()
+
+
+async def test_remove_clears_repair_and_reload_starts_fresh(hass, monkeypatch):
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+    from homeassistant.helpers import issue_registry as ir
+    monkeypatch.setattr(yaml_coordinator, "scan_files", lambda _: {"files": [{"file": "configuration.yaml", "status": "fail"}]})
+    entry = await _setup(hass)
+    old = entry.runtime_data.coordinator
+    assert old.problem is True
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert old.active is False
+    monkeypatch.setattr(yaml_coordinator, "scan_files", lambda _: {"files": [{"file": "configuration.yaml", "status": "skipped", "reason": "read_error"}]})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.coordinator.problem is None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, yaml_coordinator.ISSUE_ID)
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    assert not ir.async_get(hass).async_get_issue(DOMAIN, yaml_coordinator.ISSUE_ID)

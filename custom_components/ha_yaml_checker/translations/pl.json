@@ -12,7 +12,11 @@
       "init": {
         "title": "Opcje YAML Checker",
         "data": {
-          "show_panel": "Pokaż panel boczny"
+          "show_panel": "Pokaż panel boczny",
+          "allow_user_paste_check": "Pozwól użytkownikom bez uprawnień administratora sprawdzać wklejony YAML"
+        },
+        "data_description": {
+          "allow_user_paste_check": "Sprawdzany jest tylko wklejony tekst. Skan plików i panel pozostają dostępne administratorom."
         }
       }
     }
