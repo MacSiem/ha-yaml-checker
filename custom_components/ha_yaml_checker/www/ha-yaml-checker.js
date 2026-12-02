@@ -1,4 +1,4 @@
-/* HA Tools split — ha-yaml-checker v5.1.2 (2026-10-30) — single-tool standalone repo */
+/* HA Tools split — ha-yaml-checker v5.1.2 (unreleased) — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -2505,7 +2505,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           <button type="button" id="btn-export-report" class="btn" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
         
         </div>
-        ${this._hass?.user?.is_admin === true ? `<div class="info-box" role="status" data-migration-notice>${this._lang === 'pl' ? 'YAML Checker jest teraz dostępny także jako integracja. Zachowaj obecną kartę i zasób do czasu sprawdzenia migracji.' : 'YAML Checker is also available as an integration. Keep the existing card and resource until you have verified the migration.'} <a href="https://github.com/MacSiem/ha-yaml-checker#installation" target="_blank" rel="noopener noreferrer">${this._lang === 'pl' ? 'Instrukcja migracji' : 'Migration instructions'}</a></div>` : ''}
+        ${this._hass?.user?.is_admin === true ? `<div class="info-box" role="status" data-migration-notice>${this._lang === 'pl' ? 'YAML Checker przejdzie w domyślnym katalogu HACS z kategorii Dashboard do Integration. Zachowaj obecną kartę i zasób, aż sprawdzisz działanie integracji i nowej karty zgodnie z instrukcją.' : 'YAML Checker will move from Dashboard to Integration in the default HACS catalog. Keep the existing card and resource until you have verified the integration and new card using the instructions.'} <a href="https://github.com/MacSiem/ha-yaml-checker#installation" target="_blank" rel="noopener noreferrer">${this._lang === 'pl' ? 'Instrukcja migracji' : 'Migration instructions'}</a></div>` : ''}
         <div class="tabs" id="tabs" role="tablist">
           ${['config-check','entity-validator','file-scanner','paste-validate','template-tester','common-issues'].map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{
