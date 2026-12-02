@@ -112,6 +112,8 @@ includes reviewed check reports. To install the integration:
 4. Open the administrator sidebar at `/yaml-checker` or keep your dashboard
    card. HA 2025.2 or later is required.
 
+The standalone card shows administrators a migration notice until the integration is loaded.
+
 Keep the working Dashboard plugin, its resource and existing card configuration
 while installing the integration manually. First update the standalone card to
 5.1.1 and reload the browser: storage-mode dashboards reuse the existing matching
