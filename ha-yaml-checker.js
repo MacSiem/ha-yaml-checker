@@ -2108,7 +2108,7 @@ class HAYamlChecker extends HTMLElement {
     this._pasteSyntax = { status: 'checking' };
     this._refreshTab('paste-validate');
     const installed = hass?.config?.components?.includes('ha_yaml_checker');
-    if (!installed || !hass?.user?.is_admin) {
+    if (!installed || !hass.user) {
       this._pasteSyntax = { status: 'unsupported' };
       this._finishReport(reportToken, {syntax:this._pasteSyntax,heuristic:this._pasteErrors});
       this._refreshTab('paste-validate');
@@ -2120,10 +2120,10 @@ class HAYamlChecker extends HTMLElement {
       this._pasteSyntax = result?.schema === 'ha-yaml-syntax-v1'
         && ['valid', 'invalid', 'unsupported'].includes(result.status)
         ? result : { status: 'unavailable' };
-    } catch (_) {
-      if (!context.current()) return;
-      if (sequence !== this._pasteCheckSeq) return;
-      this._pasteSyntax = { status: 'unavailable' };
+    } catch (error) {
+      if (!context.current() || sequence !== this._pasteCheckSeq) return;
+      const unsupported = ['unauthorized', 'unknown_command'].includes(error?.code);
+      this._pasteSyntax = { status: unsupported ? 'unsupported' : 'unavailable' };
     }
     this._finishReport(reportToken, {syntax:this._pasteSyntax,heuristic:this._pasteErrors});
     this._refreshTab('paste-validate');

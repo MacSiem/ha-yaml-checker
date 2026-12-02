@@ -35,8 +35,8 @@ optional support link; they do not change your HA configuration:
    `secrets.yaml` is never read. Includes are not followed; this is syntax,
    not a replacement for HA's aggregate Config Check.
 4. **Paste & Validate.** Client-side heuristic advice is shown separately
-   from YAML syntax. With the integration installed, an administrator can
-   request syntax parsing inside HA; the parser returns only status and an
+   from YAML syntax. Administrators can use the integration settings to allow other signed-in
+   users to check pasted YAML. By default, only administrators can use the HA parser; the parser returns only status and an
    error location, without storing or echoing pasted text. The standalone
    dashboard card marks syntax unverified.
 5. **Template Tester.** Sends your Jinja2 expression to `POST template` —
@@ -200,8 +200,9 @@ not parse `scenes.yaml`, `groups.yaml` or Lovelace YAML directly.
 No external telemetry. Calls go only to your own Home Assistant instance
 over its existing connection, including `config/core/check_config`, native
 registry WebSocket commands, and `template`. The integration's pasted YAML
-parser runs in memory, requires administrator access, and returns no source
-text. The file scanner returns only fixed filenames and syntax status. There's
+parser runs in memory and returns no source text. Administrators control
+whether other users can parse pasted YAML. Scanning configuration files
+requires administrator access. The file scanner returns only fixed filenames and syntax status. There's
 no analytics, and no
 CDN-hosted fonts or scripts — the Bento CSS design system and the XSS-escape
 helper are bundled inline in the single JS file. The only outbound links in

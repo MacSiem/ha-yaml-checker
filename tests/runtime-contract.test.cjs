@@ -263,6 +263,27 @@ test('syntax response is separate from heuristic lint and uses the integration e
   dom.window.close();
 });
 
+for (const status of ['valid', 'unsupported', 'unavailable']) {
+  test(`signed-in user gets the server's paste validation result: ${status}`, async () => {
+    const { instance, dom } = card();
+    const calls = [];
+    instance._hass = {
+      config: { components: ['ha_yaml_checker'] }, user: { id: 'qa', is_admin: false },
+      callWS: async message => {
+        calls.push(message.type);
+        if (status === 'unsupported') throw { code: 'unauthorized' };
+        if (status === 'unavailable') throw new Error('Connection lost');
+        return { schema: 'ha-yaml-syntax-v1', status: 'valid' };
+      },
+    };
+    try {
+      await instance._runPasteValidation('enabled: true');
+      assert.deepEqual(calls, ['ha_yaml_checker/check_syntax']);
+      assert.equal(instance._pasteSyntax.status, status);
+    } finally { dom.window.close(); }
+  });
+}
+
 test('system inventory reads native WebSocket registries, not nonexistent REST routes', async () => {
   const { instance, dom } = card();
   const calls = [];
