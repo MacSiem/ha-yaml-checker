@@ -510,7 +510,7 @@ test('Polish scan views and English entity statistics use their selected languag
     callWS: async () => [], callApi: async () => ({}) };
   instance.shadowRoot.innerHTML = instance._html();
   const plTabs = Array.from(instance.shadowRoot.querySelectorAll('[role="tab"]'), b => b.getAttribute('aria-label'));
-  assert.deepEqual(plTabs, ['Sprawdzanie konfiguracji', 'Walidator encji', 'Skaner plików', 'Sprawdź wklejony YAML', 'Tester szablonów', 'Poradnik']);
+  assert.deepEqual(plTabs, ['Sprawdzanie konfiguracji', 'Walidator encji', 'Skaner plików', 'Sprawdź wklejony YAML', 'Tester szablonów']);
   assert.match(instance.shadowRoot.textContent, /Opcjonalne wsparcie HA Tools/);
   assert.match(instance._renderEntityValidator(), /Skanuje dostępne automatyzacje/);
   instance._lang = 'en';
