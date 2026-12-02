@@ -14,7 +14,9 @@ for (const source of ['ha-yaml-checker.js','custom_components/ha_yaml_checker/ww
     card.shadowRoot.querySelector('#btn-guide').click();
     assert.match(card.shadowRoot.textContent,/Mieszanie spacji/);
     card.setConfig({compact:true,show_support:false});
-    assert.ok(card.shadowRoot.querySelector('.compact-hidden'));
+    assert.ok(card.shadowRoot.querySelector('#tabs.compact-hidden'));
+    assert.ok(card.shadowRoot.querySelector('.ht-tab-picker.compact-hidden'));
+    assert.equal(card.shadowRoot.querySelector('.ht-tab-picker').nextElementSibling, card.shadowRoot.querySelector('#tabs'));
     assert.ok(card.shadowRoot.querySelector('#btn-check'));
     await card._runConfigCheck();
     assert.equal(card._checkResult.ok,false);

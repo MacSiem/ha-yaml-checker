@@ -1055,6 +1055,7 @@ function _bindResponsiveTabs(card, restoreFocus = null) {
       _bindResponsiveTabs(card);
     });
   }
+  label.classList.toggle('compact-hidden', nav.classList.contains('compact-hidden'));
   label.firstElementChild.textContent = card._lang === 'pl' ? 'Zakładka' : 'Tab';
   const select = label.querySelector('select');
   const buttons = Array.from(nav.querySelectorAll('button[data-tab]')).filter(button => !button.hidden && !button.disabled);
@@ -2488,7 +2489,7 @@ ${this._css()}
         }
 
 ${_RESPONSIVE_CONTROL_CSS}
-:host .tabs.compact-hidden, :host .tabs.compact-hidden + .ht-tab-picker { display:none !important; }
+:host .tabs.compact-hidden, :host .ht-tab-picker.compact-hidden { display:none !important; }
 </style>${this._html()}`
     this._attachEvents();
     _bindResponsiveTabs(this, tabFocus);
