@@ -12,7 +12,11 @@
       "init": {
         "title": "YAML Checker options",
         "data": {
-          "show_panel": "Show sidebar panel"
+          "show_panel": "Show sidebar panel",
+          "allow_user_paste_check": "Allow non-administrators to check pasted YAML"
+        },
+        "data_description": {
+          "allow_user_paste_check": "Only pasted text is checked. File scans and the panel remain administrator-only."
         }
       }
     }
