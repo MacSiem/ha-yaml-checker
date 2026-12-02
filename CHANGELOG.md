@@ -43,7 +43,12 @@
 
 - Fix (UI): the small accent dot before section titles no longer detaches from the title text (it was pushed to the opposite edge by the header's flex space-between); it is now pinned next to the title.
 
-# Changelog — YAML Checker
+# Changelog
+
+## Unreleased
+
+- Show administrators a Polish or English migration notice on the standalone Dashboard card until the integration is loaded; keep existing card resources during verification.
+ — YAML Checker
 
 ## [4.1.9] - 2026-07-12
 
