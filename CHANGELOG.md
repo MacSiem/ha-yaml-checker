@@ -1,3 +1,7 @@
+## Unreleased
+
+- Show administrators a Polish or English migration notice on the standalone Dashboard card until the integration is loaded; keep existing card resources during verification.
+
 ## 5.1.1 (2026-10-30)
 
 - Mark a configuration file as skipped (could not read the file) when it was read only in part or changed while it was read. 5.1.0 could report a valid prefix as a passed syntax check.
@@ -43,12 +47,7 @@
 
 - Fix (UI): the small accent dot before section titles no longer detaches from the title text (it was pushed to the opposite edge by the header's flex space-between); it is now pinned next to the title.
 
-# Changelog
-
-## Unreleased
-
-- Show administrators a Polish or English migration notice on the standalone Dashboard card until the integration is loaded; keep existing card resources during verification.
- — YAML Checker
+# Changelog — YAML Checker
 
 ## [4.1.9] - 2026-07-12
 
