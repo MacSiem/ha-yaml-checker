@@ -12,8 +12,9 @@ pasted text, and on-demand top-level file syntax checks.
 
 ## How it works
 
-**Short version: nothing runs until you click a button.** Every check is
-on-demand against your live HA instance. Card options control the title and
+**Short version: in the card, nothing runs until you click a button.** Every card check is
+on-demand against your live HA instance. The integration additionally runs
+the read-only file scan once at startup (see [Automations](#automations)). Card options control the title and
 optional support link; they do not change your HA configuration:
 
 1. **Config Check.** Calls HA's built-in validator (`POST
@@ -179,6 +180,60 @@ panel_custom:
 
 After restart, **YAML Checker** appears as a full-page item in the HA
 sidebar instead of a dashboard card.
+
+## Automations
+
+The integration (not the standalone Dashboard card) exposes the read-only
+top-level file scan to automations. Entity IDs below are the defaults on an
+English installation.
+
+| Entity / action | What it reports |
+|---|---|
+| `sensor.yaml_checker_issues_found` | Files with a YAML syntax error in the latest scan (attributes: `warnings`, `files_scanned`); unknown until the first scan |
+| `sensor.yaml_checker_last_checked` | Time of the latest scan |
+| `binary_sensor.yaml_checker_configuration_problem` | On when a syntax error was found; unknown when the scan was incomplete |
+| `button.yaml_checker_check` | Runs a scan (administrators only) |
+| `ha_yaml_checker.scan` | Action (administrators and automations only) that runs a scan and can return a summary |
+| `ha_yaml_checker_scan_completed` | Event fired after every scan with `files_scanned`, `errors` and `warnings` counts only |
+
+All of them update after any scan: at startup, from the card's File Scanner, the
+button, the action or the optional daily scan (integration options → **Scan
+configuration files daily**, off by default, runs at 03:17 local time).
+
+The `ha_yaml_checker.scan` response contains `files_scanned`, `errors`,
+`warnings`, `truncated` and up to `max_issues` (default 20, maximum 50) items
+with `file`, `line`, `column`, `severity` and a fixed `message`. It never
+contains file contents, paths outside the fixed file names, or secret values;
+`secrets.yaml` is never read. Warnings are files that could not be checked
+(for example too large or unreadable); a missing optional file is not a warning.
+
+Scan nightly and notify when errors are found:
+
+```yaml
+alias: Nightly YAML syntax check
+triggers:
+  - trigger: time
+    at: "03:30:00"
+actions:
+  - action: ha_yaml_checker.scan
+    data:
+      max_issues: 10
+    response_variable: scan
+  - if:
+      - condition: template
+        value_template: "{{ scan.errors > 0 }}"
+    then:
+      - action: notify.notify
+        data:
+          title: YAML Checker
+          message: >-
+            {{ scan.errors }} file(s) with YAML syntax errors:
+            {% for issue in scan.issues if issue.severity == 'error' -%}
+            {{ issue.file }}:{{ issue.line }}{{ ', ' if not loop.last }}
+            {%- endfor %}
+```
+
+Replace `notify.notify` with your own notification action.
 
 ## FAQ
 

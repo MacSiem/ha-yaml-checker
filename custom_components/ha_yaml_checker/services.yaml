@@ -1,0 +1,9 @@
+scan:
+  fields:
+    max_issues:
+      default: 20
+      selector:
+        number:
+          min: 0
+          max: 50
+          mode: box

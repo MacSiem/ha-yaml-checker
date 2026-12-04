@@ -8,11 +8,12 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.const import Platform
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.event import async_track_time_change
 import homeassistant.helpers.config_validation as cv
 
-from . import frontend, websocket_api
+from . import frontend, services, websocket_api
 from .coordinator import ScanCoordinator
-from .const import CONF_SHOW_PANEL, DEFAULT_SHOW_PANEL, DOMAIN
+from .const import CONF_DAILY_SCAN, CONF_SHOW_PANEL, DAILY_SCAN_TIME, DEFAULT_DAILY_SCAN, DEFAULT_SHOW_PANEL, DOMAIN
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 DATA_WS = f"{DOMAIN}_ws_registered"
@@ -29,6 +30,7 @@ type YAMLCheckerConfigEntry = ConfigEntry[RuntimeData]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    services.async_setup_services(hass)
     return True
 
 
@@ -45,6 +47,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) 
         runtime.panel_registered = await frontend.async_register_panel(hass)
     await hass.config_entries.async_forward_entry_setups(entry, [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.BUTTON])
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    if entry.options.get(CONF_DAILY_SCAN, DEFAULT_DAILY_SCAN):
+        coordinator = runtime.coordinator
+
+        async def _async_daily_scan(_now) -> None:
+            await coordinator.async_scan()
+
+        hour, minute, second = DAILY_SCAN_TIME
+        entry.async_on_unload(async_track_time_change(hass, _async_daily_scan, hour=hour, minute=minute, second=second))
     hass.async_create_task(runtime.coordinator.async_scan())
     return True
 

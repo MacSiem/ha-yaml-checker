@@ -3,8 +3,16 @@
 - Add file scan status entities and repairs, with explicit incomplete and unreadable results.
 - Improve card navigation and status presentation.
 - Run Python regressions and integration tests against the minimum supported Home Assistant, current stable and beta.
+- Add the `ha_yaml_checker.scan` action for automations (administrators only). It runs the read-only file scan and can return file, error and warning counts with file and line locations — never file contents or secrets.
+- Add an "Issues found" sensor and fire a `ha_yaml_checker_scan_completed` event with counts after every scan, from the card, the button, the action or startup.
+- Add an optional daily file scan in the integration options (off by default).
+- Long titles, labels and file descriptions now wrap between words on narrow phones; badges and status labels no longer break mid-word.
+- Changing user, connection or language keeps the focused control, text selection and scroll position in the card.
+- Light/dark detection no longer re-reads the theme on every Home Assistant update.
+- The card appears only once in the card picker when the script is loaded twice.
+- Add high-resolution integration icon and logo.
 
-## 5.1.2 (Unreleased)
+## 5.1.2 (2026-12-02)
 
 - Notify administrators in Polish or English that YAML Checker will move from Dashboard to Integration in the default HACS catalog. Keep the existing card and resource until the integration and new card are verified; guidance remains visible when both coexist.
 
@@ -96,7 +104,8 @@ All notable changes to **YAML Checker** are documented here.
 ### Compatibility
 
 - Home Assistant ≥ 2024.1.0
-## Unreleased — integration development branch
+
+## Integration development branch (released in 5.0.0, 2026-10-07)
 
 - Add an optional integration with an administrator panel, bounded in-memory YAML parsing and top-level file syntax checks. The server returns only status and error location, skips symlinks and `secrets.yaml`, and does not follow includes.
 - Use real Home Assistant WebSocket registry and per-automation configuration commands; report incomplete reads and unsupported script checks instead of green results. Remove incorrect deprecation warnings for valid `automation:` and `script:` configuration keys.

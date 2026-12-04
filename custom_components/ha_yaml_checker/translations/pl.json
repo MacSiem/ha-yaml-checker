@@ -13,10 +13,12 @@
         "title": "Opcje YAML Checker",
         "data": {
           "show_panel": "Pokaż panel boczny",
-          "allow_user_paste_check": "Pozwól użytkownikom bez uprawnień administratora sprawdzać wklejony YAML"
+          "allow_user_paste_check": "Pozwól użytkownikom bez uprawnień administratora sprawdzać wklejony YAML",
+          "daily_scan": "Skanuj pliki konfiguracji codziennie"
         },
         "data_description": {
-          "allow_user_paste_check": "Sprawdzany jest tylko wklejony tekst. Skan plików i panel pozostają dostępne administratorom."
+          "allow_user_paste_check": "Sprawdzany jest tylko wklejony tekst. Skan plików i panel pozostają dostępne administratorom.",
+          "daily_scan": "Uruchamia skan plików tylko do odczytu raz dziennie o 03:17 czasu lokalnego. Domyślnie wyłączone."
         }
       }
     }
@@ -30,6 +32,9 @@
     "sensor": {
       "last_checked": {
         "name": "Ostatnie sprawdzenie"
+      },
+      "issues_found": {
+        "name": "Znalezione problemy"
       }
     },
     "button": {
@@ -42,6 +47,23 @@
     "yaml_syntax_error": {
       "title": "Błąd składni YAML",
       "description": "Skan plików wykrył błąd składni. Otwórz YAML Checker, sprawdź wynik, popraw plik i uruchom skan ponownie."
+    }
+  },
+  "services": {
+    "scan": {
+      "name": "Skanuj pliki konfiguracji",
+      "description": "Uruchamia skan składni YAML plików najwyższego poziomu tylko do odczytu (tylko administratorzy) i zwraca liczbę plików, błędów i ostrzeżeń oraz pliki i numery linii. Nigdy nie zwraca zawartości plików ani sekretów.",
+      "fields": {
+        "max_issues": {
+          "name": "Maksymalna liczba problemów",
+          "description": "Maksymalna liczba problemów wymienionych w odpowiedzi (0–50)."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "YAML Checker nie jest załadowany."
     }
   }
 }

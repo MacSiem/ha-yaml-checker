@@ -231,3 +231,120 @@ async def test_remove_clears_repair_and_reload_starts_fresh(hass, monkeypatch):
     assert ir.async_get(hass).async_get_issue(DOMAIN, yaml_coordinator.ISSUE_ID)
     assert await hass.config_entries.async_remove(entry.entry_id)
     assert not ir.async_get(hass).async_get_issue(DOMAIN, yaml_coordinator.ISSUE_ID)
+
+
+
+def _scan_with_issues(_path):
+    return {"schema": "ha-yaml-file-scan-v1", "scope": "top_level_syntax_only", "files": [
+        {"file": "configuration.yaml", "status": "pass"},
+        {"file": "automations.yaml", "status": "fail", "line": 12, "column": 3},
+        {"file": "scripts.yaml", "status": "fail", "line": 4, "column": 1},
+        {"file": "scenes.yaml", "status": "skipped", "reason": "too_large"},
+        {"file": "groups.yaml", "status": "skipped", "reason": "missing"},
+        {"file": "secrets.yaml", "status": "skipped", "reason": "secret_file"},
+    ]}
+
+
+async def test_scan_service_returns_bounded_summary_and_updates_entities(hass, monkeypatch):
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+    from custom_components.ha_yaml_checker.const import EVENT_SCAN_COMPLETED
+
+    monkeypatch.setattr(yaml_coordinator, "scan_files", lambda _: {"files": [{"file": "configuration.yaml", "status": "pass"}]})
+    entry = await _setup(hass)
+    registry = er.async_get(hass)
+    issues_id = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_issues_found")
+    last_id = registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_last_checked")
+    assert issues_id and last_id
+    assert hass.states.get(issues_id).state == "0"
+    entity = registry.async_get(issues_id)
+    assert entity.translation_key == "issues_found" and entity.device_id
+
+    events = []
+    hass.bus.async_listen(EVENT_SCAN_COMPLETED, lambda event: events.append(event.data))
+    monkeypatch.setattr(yaml_coordinator, "scan_files", _scan_with_issues)
+    response = await hass.services.async_call(DOMAIN, "scan", {"max_issues": 2}, blocking=True, return_response=True)
+    await hass.async_block_till_done()
+    assert response["files_scanned"] == 3
+    assert response["errors"] == 2
+    assert response["warnings"] == 1
+    assert response["truncated"] is True
+    assert response["issues"] == [
+        {"file": "automations.yaml", "line": 12, "column": 3, "severity": "error", "message": "YAML syntax error"},
+        {"file": "scripts.yaml", "line": 4, "column": 1, "severity": "error", "message": "YAML syntax error"},
+    ]
+    full = await hass.services.async_call(DOMAIN, "scan", {}, blocking=True, return_response=True)
+    assert full["truncated"] is False and full["issues"][-1]["reason"] == "too_large"
+    assert not any(issue["file"] in ("groups.yaml", "secrets.yaml") for issue in full["issues"])
+    assert "/" not in repr(full)
+    state = hass.states.get(issues_id)
+    assert state.state == "2"
+    assert state.attributes["warnings"] == 1 and state.attributes["files_scanned"] == 3
+    assert hass.states.get(last_id).state not in ("unknown", "unavailable")
+    assert events and events[-1] == {"files_scanned": 3, "errors": 2, "warnings": 1}
+
+
+async def test_scan_service_is_admin_only_and_requires_loaded_entry(hass, hass_admin_user, hass_read_only_user, monkeypatch):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import ServiceValidationError, Unauthorized
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+
+    monkeypatch.setattr(yaml_coordinator, "scan_files", lambda _: {"files": [{"file": "configuration.yaml", "status": "pass"}]})
+    entry = await _setup(hass)
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(DOMAIN, "scan", {}, blocking=True, return_response=True,
+                                       context=Context(user_id=hass_read_only_user.id))
+    response = await hass.services.async_call(DOMAIN, "scan", {}, blocking=True, return_response=True,
+                                              context=Context(user_id=hass_admin_user.id))
+    assert response["errors"] == 0
+    # Fire-and-forget from automations returns no response but still scans.
+    assert await hass.services.async_call(DOMAIN, "scan", {}, blocking=True) is None
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "scan", {}, blocking=True, return_response=True)
+
+
+async def test_websocket_scan_updates_issue_sensor_and_fires_counts_only_event(hass, hass_ws_client, monkeypatch):
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+    from custom_components.ha_yaml_checker.const import EVENT_SCAN_COMPLETED
+
+    monkeypatch.setattr(yaml_coordinator, "scan_files", lambda _: {"files": [{"file": "configuration.yaml", "status": "pass"}]})
+    entry = await _setup(hass)
+    events = []
+    hass.bus.async_listen(EVENT_SCAN_COMPLETED, lambda event: events.append(event.data))
+    monkeypatch.setattr(yaml_ws, "scan_files", _scan_with_issues)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/scan_files"})
+    assert (await client.receive_json())["success"] is True
+    await hass.async_block_till_done()
+    issues_id = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_issues_found")
+    assert hass.states.get(issues_id).state == "2"
+    assert events == [{"files_scanned": 3, "errors": 2, "warnings": 1}]
+
+
+async def test_daily_scan_option_is_off_by_default_and_runs_when_enabled(hass, monkeypatch):
+    from datetime import timedelta
+    from homeassistant.util import dt as dt_util
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+    from custom_components.ha_yaml_checker.const import CONF_DAILY_SCAN
+    try:
+        from pytest_homeassistant.common import async_fire_time_changed
+    except ImportError:
+        from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    calls = []
+    monkeypatch.setattr(yaml_coordinator, "scan_files", lambda _: calls.append(1) or {"files": [{"file": "configuration.yaml", "status": "pass"}]})
+    entry = await _setup(hass)
+    assert CONF_DAILY_SCAN not in entry.options
+    start = len(calls)
+    target = dt_util.now().replace(hour=3, minute=17, second=0, microsecond=0) + timedelta(days=1)
+    async_fire_time_changed(hass, target)
+    await hass.async_block_till_done()
+    assert len(calls) == start
+    hass.config_entries.async_update_entry(entry, options={CONF_DAILY_SCAN: True})
+    await hass.async_block_till_done()
+    start = len(calls)
+    async_fire_time_changed(hass, target + timedelta(days=1))
+    await hass.async_block_till_done()
+    assert len(calls) == start + 1

@@ -13,10 +13,12 @@
         "title": "YAML Checker options",
         "data": {
           "show_panel": "Show sidebar panel",
-          "allow_user_paste_check": "Allow non-administrators to check pasted YAML"
+          "allow_user_paste_check": "Allow non-administrators to check pasted YAML",
+          "daily_scan": "Scan configuration files daily"
         },
         "data_description": {
-          "allow_user_paste_check": "Only pasted text is checked. File scans and the panel remain administrator-only."
+          "allow_user_paste_check": "Only pasted text is checked. File scans and the panel remain administrator-only.",
+          "daily_scan": "Runs the read-only file scan once a day at 03:17 local time. Off by default."
         }
       }
     }
@@ -30,6 +32,9 @@
     "sensor": {
       "last_checked": {
         "name": "Last checked"
+      },
+      "issues_found": {
+        "name": "Issues found"
       }
     },
     "button": {
@@ -42,6 +47,23 @@
     "yaml_syntax_error": {
       "title": "YAML syntax error",
       "description": "The file scan found a syntax error. Open YAML Checker to inspect the result and correct the affected file, then scan again."
+    }
+  },
+  "services": {
+    "scan": {
+      "name": "Scan configuration files",
+      "description": "Runs the read-only top-level YAML syntax scan (administrators only) and returns file counts, error and warning counts, and file and line locations. Never returns file contents or secrets.",
+      "fields": {
+        "max_issues": {
+          "name": "Maximum issues",
+          "description": "Maximum number of issues listed in the response (0–50)."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "YAML Checker is not loaded."
     }
   }
 }
