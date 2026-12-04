@@ -16,12 +16,17 @@ for (const language of ['en', 'pl']) {
       const notices = () => card.shadowRoot.querySelectorAll('[data-migration-notice]');
       card.hass = hass;
       assert.equal(notices().length, 1);
-      assert.match(notices()[0].textContent, language === 'pl' ? /domyślnym katalogu HACS z kategorii Dashboard do Integration/ : /move from Dashboard to Integration in the default HACS catalog/);
-      assert.match(notices()[0].textContent, language === 'pl' ? /Instrukcja migracji/ : /Migration instructions/);
+      assert.equal(notices()[0].textContent, language === 'pl'
+        ? 'YAML Checker przejdzie w domyślnym katalogu HACS z kategorii Dashboard do Integration. Zachowaj obecną kartę i zasób, aż sprawdzisz działanie integracji i nowej karty zgodnie z instrukcją. Instrukcja migracji'
+        : 'YAML Checker will move from Dashboard to Integration in the default HACS catalog. Keep the existing card and resource until you have verified the integration and new card using the instructions. Migration instructions');
+      assert.equal(notices()[0].querySelector('a').href, 'https://github.com/MacSiem/ha-yaml-checker#installation');
       card.hass = { ...hass, states: { 'sensor.test': { state: '1' } } };
       assert.equal(notices().length, 1);
       card.hass = { ...hass, config: { components: ['ha_yaml_checker'] } };
       assert.equal(notices().length, 1);
+      assert.equal(notices()[0].textContent, language === 'pl'
+        ? 'YAML Checker przejdzie w domyślnym katalogu HACS z kategorii Dashboard do Integration. Zachowaj obecną kartę i zasób, aż sprawdzisz działanie integracji i nowej karty zgodnie z instrukcją. Instrukcja migracji'
+        : 'YAML Checker will move from Dashboard to Integration in the default HACS catalog. Keep the existing card and resource until you have verified the integration and new card using the instructions. Migration instructions');
       card.hass = { ...hass, user: { is_admin: false } };
       assert.equal(notices().length, 0);
     } finally { dom.window.close(); }

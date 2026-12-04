@@ -44,14 +44,14 @@ test('picker names and navigation match every current native navigation button',
     assert.deepEqual([...input.options].map(o=>o.value),buttons(f.card).map(b=>b.dataset.tab));
     assert.deepEqual([...input.options].map(o=>o.textContent),buttons(f.card).map(b=>b.getAttribute('aria-label')||b.textContent.trim()));
     assert.equal(input.value,f.card[stateKey]);
-    const reads=f.requests.length;choose(f,"common-issues");
-    assert.equal(f.card[stateKey],"common-issues");assert.equal(picker(f.card),input);
-    assert.equal(buttons(f.card).find(b=>b.dataset.tab==="common-issues").classList.contains('active'),true);
+    const reads=f.requests.length;choose(f,"entity-validator");
+    assert.equal(f.card[stateKey],"entity-validator");assert.equal(picker(f.card),input);
+    assert.equal(buttons(f.card).find(b=>b.dataset.tab==="entity-validator").classList.contains('active'),true);
     const hash=f.dom.window.location.hash;
     const content=f.card.shadowRoot.querySelector('#content,#tab-content,.tab-content').textContent;
     buttons(f.card).find(b=>b.dataset.tab==="paste-validate").click();
-    buttons(f.card).find(b=>b.dataset.tab==="common-issues").click();
-    assert.equal(input.value,"common-issues");assert.equal(f.dom.window.location.hash,hash);
+    buttons(f.card).find(b=>b.dataset.tab==="entity-validator").click();
+    assert.equal(input.value,"entity-validator");assert.equal(f.dom.window.location.hash,hash);
     assert.equal(f.card.shadowRoot.querySelector('#content,#tab-content,.tab-content').textContent,content);
     assert.equal(f.requests.length,reads,'presentation and passive tabs do not call APIs');
   }finally{f.dom.window.close();}
@@ -68,9 +68,9 @@ test('unknown picker option cannot navigate or issue requests',async()=>{
 
 test('ordinary locale and configuration changes keep active navigation, focus and unknown configuration',async()=>{
   const f=await fixture();try{
-    const reads=f.requests.length;choose(f,"common-issues");f.resize(260);picker(f.card).focus();
+    const reads=f.requests.length;choose(f,"entity-validator");f.resize(260);picker(f.card).focus();
     f.card.hass={...f.hass,language:'pl'};
-    const translated=picker(f.card);assert.ok(translated);assert.equal(translated.value,"common-issues");
+    const translated=picker(f.card);assert.ok(translated);assert.equal(translated.value,"entity-validator");
     assert.equal(f.card.shadowRoot.activeElement,translated);
     assert.equal(translated.labels[0].textContent.trim(),'Zakładka');
     assert.deepEqual([...translated.options].map(o=>o.textContent),buttons(f.card).map(b=>b.getAttribute('aria-label')||b.textContent.trim()));
@@ -78,7 +78,7 @@ test('ordinary locale and configuration changes keep active navigation, focus an
     f.card.hass={...f.hass,language:'en'};assert.equal(picker(f.card).labels[0].textContent.trim(),'Tab');
     assert.notDeepEqual([...picker(f.card).options].map(o=>o.textContent),options);
     f.card.setConfig({show_support:false,title:'Synthetic revised',unknown_setting:{keep:'synthetic'}});
-    assert.equal(picker(f.card).value,"common-issues");
+    assert.equal(picker(f.card).value,"entity-validator");
     assert.equal(f.card["_config"].unknown_setting.keep,'synthetic');assert.equal(f.requests.length,reads);
   }finally{f.dom.window.close();}
 });

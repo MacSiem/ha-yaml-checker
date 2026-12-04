@@ -1,4 +1,47 @@
 {
-  "config": {"step": {"user": {"title": "YAML Checker", "description": "Add the read-only YAML Checker panel and dashboard card."}}},
-  "options": {"step": {"init": {"title": "YAML Checker options", "data": {"show_panel": "Show sidebar panel"}}}}
+  "config": {
+    "step": {
+      "user": {
+        "title": "YAML Checker",
+        "description": "Add the read-only YAML Checker panel and dashboard card."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "YAML Checker options",
+        "data": {
+          "show_panel": "Show sidebar panel",
+          "allow_user_paste_check": "Allow non-administrators to check pasted YAML"
+        },
+        "data_description": {
+          "allow_user_paste_check": "Only pasted text is checked. File scans and the panel remain administrator-only."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "configuration_problem": {
+        "name": "Configuration problem"
+      }
+    },
+    "sensor": {
+      "last_checked": {
+        "name": "Last checked"
+      }
+    },
+    "button": {
+      "check": {
+        "name": "Check"
+      }
+    }
+  },
+  "issues": {
+    "yaml_syntax_error": {
+      "title": "YAML syntax error",
+      "description": "The file scan found a syntax error. Open YAML Checker to inspect the result and correct the affected file, then scan again."
+    }
+  }
 }

@@ -35,8 +35,8 @@ optional support link; they do not change your HA configuration:
    `secrets.yaml` is never read. Includes are not followed; this is syntax,
    not a replacement for HA's aggregate Config Check.
 4. **Paste & Validate.** Client-side heuristic advice is shown separately
-   from YAML syntax. With the integration installed, an administrator can
-   request syntax parsing inside HA; the parser returns only status and an
+   from YAML syntax. Administrators can use the integration settings to allow other signed-in
+   users to check pasted YAML. By default, only administrators can use the HA parser; the parser returns only status and an
    error location, without storing or echoing pasted text. The standalone
    dashboard card marks syntax unverified.
 5. **Template Tester.** Sends your Jinja2 expression to `POST template` —
@@ -116,9 +116,9 @@ The card shows administrators migration guidance, including when the integration
 
 Keep the working Dashboard plugin, its resource and existing card configuration
 while installing the integration manually. First update the standalone card to
-5.1.2 and reload the browser: storage-mode dashboards reuse the existing matching
+the same release as the integration and reload the browser: storage-mode dashboards reuse the existing matching
 resource, so that resource must serve the current card. Verify that the integration
-is loaded, the card displays 5.1.2 and pasted YAML has a separate HA parser result
+is loaded, the card displays the installed release version and pasted YAML has a separate HA parser result
 before retiring the old plugin. The public 5.0.0 package remains the rollback
 baseline. The default catalog category migration is still under review; a category
 change alone is not a verified installation or migration.
@@ -127,6 +127,22 @@ Without an existing card resource, storage mode creates one versioned module.
 YAML resource mode loads the bundled module automatically; existing YAML card
 definitions remain valid. After any frontend update, reload the browser to use
 the new module. Removing the integration removes only its owned panel/resource.
+
+### Upgrade and removal
+
+Back up your Home Assistant configuration before upgrading. Update the integration
+through its original installation method, restart Home Assistant and reload the
+browser. Check the version badge and run a scan; an incomplete or unreadable scan
+is not a pass. Existing dashboard cards and unrelated resources are retained.
+If a separate Dashboard resource is still installed, update it to the same
+release: it takes precedence over the bundled card.
+
+To remove the integration, remove its config entry in Devices & services, then
+uninstall it through HACS or remove its manually installed component directory
+and restart Home Assistant. The integration removes its own panel and resource;
+it does not remove a separate Dashboard plugin, its resource, or dashboard cards.
+Remove those separately only if you no longer need them. To roll back, reinstall
+the previous integration package and matching card, restart and reload the browser.
 
 ### Editing a card with a draft
 
@@ -186,8 +202,9 @@ not parse `scenes.yaml`, `groups.yaml` or Lovelace YAML directly.
 No external telemetry. Calls go only to your own Home Assistant instance
 over its existing connection, including `config/core/check_config`, native
 registry WebSocket commands, and `template`. The integration's pasted YAML
-parser runs in memory, requires administrator access, and returns no source
-text. The file scanner returns only fixed filenames and syntax status. There's
+parser runs in memory and returns no source text. Administrators control
+whether other users can parse pasted YAML. Scanning configuration files
+requires administrator access. The file scanner returns only fixed filenames and syntax status. There's
 no analytics, and no
 CDN-hosted fonts or scripts — the Bento CSS design system and the XSS-escape
 helper are bundled inline in the single JS file. The only outbound links in

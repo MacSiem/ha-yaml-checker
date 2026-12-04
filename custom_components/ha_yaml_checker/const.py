@@ -2,7 +2,7 @@
 
 DOMAIN = "ha_yaml_checker"
 NAME = "YAML Checker"
-VERSION = "5.1.2"
+VERSION = "5.3.0"
 
 CARD_FILENAME = "ha-yaml-checker.js"
 CARD_ELEMENT = "ha-yaml-checker"
@@ -15,3 +15,6 @@ PANEL_ICON = "mdi:file-code-outline"
 
 CONF_SHOW_PANEL = "show_panel"
 DEFAULT_SHOW_PANEL = True
+
+CONF_ALLOW_USER_PASTE_CHECK = "allow_user_paste_check"
+DEFAULT_ALLOW_USER_PASTE_CHECK = False
