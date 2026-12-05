@@ -1,0 +1,14 @@
+{
+  "entity": {
+    "sensor": {
+      "issues_found": {
+        "default": "mdi:file-alert-outline"
+      }
+    }
+  },
+  "services": {
+    "scan": {
+      "service": "mdi:file-search-outline"
+    }
+  }
+}

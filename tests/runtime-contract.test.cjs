@@ -263,6 +263,27 @@ test('syntax response is separate from heuristic lint and uses the integration e
   dom.window.close();
 });
 
+for (const status of ['valid', 'unsupported', 'unavailable']) {
+  test(`signed-in user gets the server's paste validation result: ${status}`, async () => {
+    const { instance, dom } = card();
+    const calls = [];
+    instance._hass = {
+      config: { components: ['ha_yaml_checker'] }, user: { id: 'qa', is_admin: false },
+      callWS: async message => {
+        calls.push(message.type);
+        if (status === 'unsupported') throw { code: 'unauthorized' };
+        if (status === 'unavailable') throw new Error('Connection lost');
+        return { schema: 'ha-yaml-syntax-v1', status: 'valid' };
+      },
+    };
+    try {
+      await instance._runPasteValidation('enabled: true');
+      assert.deepEqual(calls, ['ha_yaml_checker/check_syntax']);
+      assert.equal(instance._pasteSyntax.status, status);
+    } finally { dom.window.close(); }
+  });
+}
+
 test('system inventory reads native WebSocket registries, not nonexistent REST routes', async () => {
   const { instance, dom } = card();
   const calls = [];
@@ -510,7 +531,7 @@ test('Polish scan views and English entity statistics use their selected languag
     callWS: async () => [], callApi: async () => ({}) };
   instance.shadowRoot.innerHTML = instance._html();
   const plTabs = Array.from(instance.shadowRoot.querySelectorAll('[role="tab"]'), b => b.getAttribute('aria-label'));
-  assert.deepEqual(plTabs, ['Sprawdzanie konfiguracji', 'Walidator encji', 'Skaner plików', 'Sprawdź wklejony YAML', 'Tester szablonów', 'Poradnik']);
+  assert.deepEqual(plTabs, ['Sprawdzanie konfiguracji', 'Walidator encji', 'Skaner plików', 'Sprawdź wklejony YAML', 'Tester szablonów']);
   assert.match(instance.shadowRoot.textContent, /Opcjonalne wsparcie HA Tools/);
   assert.match(instance._renderEntityValidator(), /Skanuje dostępne automatyzacje/);
   instance._lang = 'en';

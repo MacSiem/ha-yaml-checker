@@ -1,6 +1,6 @@
 # YAML Checker
 
-![Preview](banner.png)
+![YAML Checker — find YAML problems before a restart](banner.png)
 
 Inspect Home Assistant configuration from a Lovelace card — run HA's own
 config check, find possible broken references in readable automations,
@@ -12,8 +12,9 @@ pasted text, and on-demand top-level file syntax checks.
 
 ## How it works
 
-**Short version: nothing runs until you click a button.** Every check is
-on-demand against your live HA instance. Card options control the title and
+**Short version: in the card, nothing runs until you click a button.** Every card check is
+on-demand against your live HA instance. The integration additionally runs
+the read-only file scan once at startup (see [Automations](#automations)). Card options control the title and
 optional support link; they do not change your HA configuration:
 
 1. **Config Check.** Calls HA's built-in validator (`POST
@@ -35,8 +36,8 @@ optional support link; they do not change your HA configuration:
    `secrets.yaml` is never read. Includes are not followed; this is syntax,
    not a replacement for HA's aggregate Config Check.
 4. **Paste & Validate.** Client-side heuristic advice is shown separately
-   from YAML syntax. With the integration installed, an administrator can
-   request syntax parsing inside HA; the parser returns only status and an
+   from YAML syntax. Administrators can use the integration settings to allow other signed-in
+   users to check pasted YAML. By default, only administrators can use the HA parser; the parser returns only status and an
    error location, without storing or echoing pasted text. The standalone
    dashboard card marks syntax unverified.
 5. **Template Tester.** Sends your Jinja2 expression to `POST template` —
@@ -116,9 +117,9 @@ The card shows administrators migration guidance, including when the integration
 
 Keep the working Dashboard plugin, its resource and existing card configuration
 while installing the integration manually. First update the standalone card to
-5.1.2 and reload the browser: storage-mode dashboards reuse the existing matching
+the same release as the integration and reload the browser: storage-mode dashboards reuse the existing matching
 resource, so that resource must serve the current card. Verify that the integration
-is loaded, the card displays 5.1.2 and pasted YAML has a separate HA parser result
+is loaded, the card displays the installed release version and pasted YAML has a separate HA parser result
 before retiring the old plugin. The public 5.0.0 package remains the rollback
 baseline. The default catalog category migration is still under review; a category
 change alone is not a verified installation or migration.
@@ -127,6 +128,22 @@ Without an existing card resource, storage mode creates one versioned module.
 YAML resource mode loads the bundled module automatically; existing YAML card
 definitions remain valid. After any frontend update, reload the browser to use
 the new module. Removing the integration removes only its owned panel/resource.
+
+### Upgrade and removal
+
+Back up your Home Assistant configuration before upgrading. Update the integration
+through its original installation method, restart Home Assistant and reload the
+browser. Check the version badge and run a scan; an incomplete or unreadable scan
+is not a pass. Existing dashboard cards and unrelated resources are retained.
+If a separate Dashboard resource is still installed, update it to the same
+release: it takes precedence over the bundled card.
+
+To remove the integration, remove its config entry in Devices & services, then
+uninstall it through HACS or remove its manually installed component directory
+and restart Home Assistant. The integration removes its own panel and resource;
+it does not remove a separate Dashboard plugin, its resource, or dashboard cards.
+Remove those separately only if you no longer need them. To roll back, reinstall
+the previous integration package and matching card, restart and reload the browser.
 
 ### Editing a card with a draft
 
@@ -164,6 +181,60 @@ panel_custom:
 After restart, **YAML Checker** appears as a full-page item in the HA
 sidebar instead of a dashboard card.
 
+## Automations
+
+The integration (not the standalone Dashboard card) exposes the read-only
+top-level file scan to automations. Entity IDs below are the defaults on an
+English installation.
+
+| Entity / action | What it reports |
+|---|---|
+| `sensor.yaml_checker_issues_found` | Files with a YAML syntax error in the latest scan (attributes: `warnings`, `files_scanned`); unknown until the first scan |
+| `sensor.yaml_checker_last_checked` | Time of the latest scan |
+| `binary_sensor.yaml_checker_configuration_problem` | On when a syntax error was found; unknown when the scan was incomplete |
+| `button.yaml_checker_check` | Runs a scan (administrators only) |
+| `ha_yaml_checker.scan` | Action (administrators and automations only) that runs a scan and can return a summary |
+| `ha_yaml_checker_scan_completed` | Event fired after every scan with `files_scanned`, `errors` and `warnings` counts only |
+
+All of them update after any scan: at startup, from the card's File Scanner, the
+button, the action or the optional daily scan (integration options → **Scan
+configuration files daily**, off by default, runs at 03:17 local time).
+
+The `ha_yaml_checker.scan` response contains `files_scanned`, `errors`,
+`warnings`, `truncated` and up to `max_issues` (default 20, maximum 50) items
+with `file`, `line`, `column`, `severity` and a fixed `message`. It never
+contains file contents, paths outside the fixed file names, or secret values;
+`secrets.yaml` is never read. Warnings are files that could not be checked
+(for example too large or unreadable); a missing optional file is not a warning.
+
+Scan nightly and notify when errors are found:
+
+```yaml
+alias: Nightly YAML syntax check
+triggers:
+  - trigger: time
+    at: "03:30:00"
+actions:
+  - action: ha_yaml_checker.scan
+    data:
+      max_issues: 10
+    response_variable: scan
+  - if:
+      - condition: template
+        value_template: "{{ scan.errors > 0 }}"
+    then:
+      - action: notify.notify
+        data:
+          title: YAML Checker
+          message: >-
+            {{ scan.errors }} file(s) with YAML syntax errors:
+            {% for issue in scan.issues if issue.severity == 'error' -%}
+            {{ issue.file }}:{{ issue.line }}{{ ', ' if not loop.last }}
+            {%- endfor %}
+```
+
+Replace `notify.notify` with your own notification action.
+
 ## FAQ
 
 **Do I have to configure anything?**
@@ -186,8 +257,9 @@ not parse `scenes.yaml`, `groups.yaml` or Lovelace YAML directly.
 No external telemetry. Calls go only to your own Home Assistant instance
 over its existing connection, including `config/core/check_config`, native
 registry WebSocket commands, and `template`. The integration's pasted YAML
-parser runs in memory, requires administrator access, and returns no source
-text. The file scanner returns only fixed filenames and syntax status. There's
+parser runs in memory and returns no source text. Administrators control
+whether other users can parse pasted YAML. Scanning configuration files
+requires administrator access. The file scanner returns only fixed filenames and syntax status. There's
 no analytics, and no
 CDN-hosted fonts or scripts — the Bento CSS design system and the XSS-escape
 helper are bundled inline in the single JS file. The only outbound links in

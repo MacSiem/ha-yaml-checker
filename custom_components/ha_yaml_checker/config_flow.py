@@ -9,7 +9,9 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 
-from .const import CONF_SHOW_PANEL, DEFAULT_SHOW_PANEL, DOMAIN, NAME
+from .const import (CONF_SHOW_PANEL, DEFAULT_SHOW_PANEL, DOMAIN, NAME,
+                    CONF_ALLOW_USER_PASTE_CHECK, DEFAULT_ALLOW_USER_PASTE_CHECK,
+                    CONF_DAILY_SCAN, DEFAULT_DAILY_SCAN)
 
 
 class YAMLCheckerConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -38,5 +40,7 @@ class YAMLCheckerOptionsFlow(OptionsFlow):
             step_id="init",
             data_schema=vol.Schema({
                 vol.Required(CONF_SHOW_PANEL, default=self.config_entry.options.get(CONF_SHOW_PANEL, DEFAULT_SHOW_PANEL)): bool,
+                vol.Required(CONF_ALLOW_USER_PASTE_CHECK, default=self.config_entry.options.get(CONF_ALLOW_USER_PASTE_CHECK, DEFAULT_ALLOW_USER_PASTE_CHECK)): bool,
+                vol.Required(CONF_DAILY_SCAN, default=self.config_entry.options.get(CONF_DAILY_SCAN, DEFAULT_DAILY_SCAN)): bool,
             }),
         )

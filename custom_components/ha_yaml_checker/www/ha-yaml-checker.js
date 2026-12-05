@@ -1,4 +1,4 @@
-/* HA Tools split — ha-yaml-checker v5.1.2 (unreleased) — single-tool standalone repo */
+/* HA Tools split — ha-yaml-checker v5.3.0 — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -520,7 +520,7 @@ const haToolsPersistence = { _cache: {}, _hass: null, setHass(h) { this._hass = 
 const _esc = ((s) => String(s == null ? '' : s).replace(/[&<>"\']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
 
 /**
- * HA YAML Checker v5.1.2
+ * HA YAML Checker v5.3.0
  * Advanced YAML validator for Home Assistant configuration files.
  * Part of HA Tools Panel - Debug category
  * Author: Jeff (AI) for MacSiem
@@ -1029,6 +1029,66 @@ pre {
 
 
 // Card-local presentation only: current navigation is the sole source of picker options.
+// Full re-renders (user, connection or language change) rebuild the shadow
+// DOM. Keep what the person was doing: focus and text selection, open
+// <details> and the scroll position of inner scroll containers. Elements are
+// matched by id, then data-tab/data-tpl, then tag and stable classes + index.
+function _viewKey(root, el) {
+  if (el.id) return { id: el.id };
+  for (const attr of ['data-tab', 'data-tpl']) {
+    const value = el.getAttribute(attr);
+    if (value != null) {
+      const sel = el.tagName.toLowerCase() + '[' + attr + ']';
+      return { sel, index: [...root.querySelectorAll(sel)].filter(item => item.getAttribute(attr) === value).indexOf(el), attr, value };
+    }
+  }
+  const sel = el.tagName.toLowerCase() + [...el.classList].filter(c => c !== 'active' && /^[\w-]+$/.test(c)).map(c => '.' + c).join('');
+  return { sel, index: [...root.querySelectorAll(sel)].indexOf(el) };
+}
+function _viewFind(root, key) {
+  if (!key) return null;
+  if (key.id) return root.getElementById(key.id);
+  let list = [...root.querySelectorAll(key.sel)];
+  if (key.attr) list = list.filter(item => item.getAttribute(key.attr) === key.value);
+  return list[key.index] || null;
+}
+function _captureViewState(root) {
+  if (!root?.querySelector('.card')) return null;
+  const state = { focus: null, scroll: [], details: [] };
+  const active = root.activeElement;
+  if (active && !active.closest('[data-ha-tools-export]')) {
+    state.focus = { key: _viewKey(root, active) };
+    if (typeof active.selectionStart === 'number' && typeof active.setSelectionRange === 'function') {
+      state.focus.selection = [active.selectionStart, active.selectionEnd, active.selectionDirection];
+    }
+  }
+  for (const el of root.querySelectorAll('*')) {
+    if (el.closest('[data-ha-tools-export]')) continue;
+    if (el.scrollTop || el.scrollLeft) state.scroll.push([_viewKey(root, el), el.scrollTop, el.scrollLeft]);
+    if (el.tagName === 'DETAILS') state.details.push([_viewKey(root, el), el.open]);
+  }
+  return state;
+}
+function _restoreViewState(root, state, restoreFocus) {
+  if (!state) return;
+  for (const [key, open] of state.details) {
+    const el = _viewFind(root, key);
+    if (el && el.tagName === 'DETAILS' && el.open !== open) el.open = open;
+  }
+  if (restoreFocus && state.focus) {
+    const el = _viewFind(root, state.focus.key);
+    if (el && typeof el.focus === 'function') {
+      el.focus({ preventScroll: true });
+      if (state.focus.selection && typeof el.setSelectionRange === 'function') {
+        try { el.setSelectionRange(...state.focus.selection); } catch (_) {}
+      }
+    }
+  }
+  for (const [key, top, left] of state.scroll) {
+    const el = _viewFind(root, key);
+    if (el) { el.scrollTop = top; el.scrollLeft = left; }
+  }
+}
 function _rememberTabFocus(card) {
   const active = card.shadowRoot?.activeElement;
   if (active?.id === 'ha-tools-tab-picker') return { picker: true };
@@ -1055,6 +1115,7 @@ function _bindResponsiveTabs(card, restoreFocus = null) {
       _bindResponsiveTabs(card);
     });
   }
+  label.classList.toggle('compact-hidden', nav.classList.contains('compact-hidden'));
   label.firstElementChild.textContent = card._lang === 'pl' ? 'Zakładka' : 'Tab';
   const select = label.querySelector('select');
   const buttons = Array.from(nav.querySelectorAll('button[data-tab]')).filter(button => !button.hidden && !button.disabled);
@@ -1108,18 +1169,18 @@ function _bindResponsiveTabs(card, restoreFocus = null) {
 const _RESPONSIVE_CONTROL_CSS = `
 /* Host width, including Sections/sidebar placement, determines navigation. */
 :host { container-type:inline-size;container-name:ha-tools-card;min-width:0; }
-.card { min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere; }
+.card { min-width:0;max-width:100%;box-sizing:border-box;overflow-wrap:break-word; }
 button,summary,a[href],input:not([type=checkbox]):not([type=radio]),select,textarea {
   box-sizing:border-box;min-height:44px !important;min-width:44px !important;max-width:100%;
 }
-button,summary,a[href] { white-space:normal;overflow-wrap:anywhere; }
+button,summary,a[href] { white-space:normal;overflow-wrap:break-word; }
 a[href] { display:inline-flex;align-items:center; }
 input:not([type=checkbox]):not([type=radio]),select,textarea { min-width:44px !important; }
 button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible {
   outline:3px solid var(--primary-color,#1769aa) !important;outline-offset:2px;
 }
 .tabs { flex-wrap:wrap !important;overflow:visible !important;min-width:0;max-width:100%; }
-.tabs button[data-tab] { min-width:44px !important;min-height:44px !important;white-space:normal !important;overflow-wrap:anywhere;max-width:100%; }
+.tabs button[data-tab] { min-width:44px !important;min-height:44px !important;white-space:normal !important;overflow-wrap:break-word;max-width:100%; }
 .ht-tab-picker { display:none;min-width:0;gap:6px;margin:0 0 16px; }
 .ht-tab-picker select { width:100%;font:inherit;color:var(--primary-text-color,inherit);background:var(--card-background-color,transparent);padding:8px;border:1px solid var(--divider-color,#aaa);border-radius:8px; }
 .tabs[hidden],.ht-tab-picker[hidden] { display:none !important; }
@@ -1306,17 +1367,10 @@ class HAYamlChecker extends HTMLElement {
     this._connection = hass?.connection;
     this._reportConnected = hass?.connection?.connected !== false && !!hass;
     if (boundary) this._reportConnectionEpoch++;
-    try {
-      var _bg = (getComputedStyle(this).getPropertyValue('--card-background-color') || getComputedStyle(this).getPropertyValue('--primary-background-color') || '').trim();
-      var _d = false;
-      if (_bg) {
-        var _h, _r, _g, _b, _m;
-        if (_bg.charAt(0) === '#') { _h = _bg.slice(1); if (_h.length === 3) _h = _h.replace(/(.)/g, '$1$1'); _r = parseInt(_h.slice(0,2),16); _g = parseInt(_h.slice(2,4),16); _b = parseInt(_h.slice(4,6),16); }
-        else { _m = _bg.match(/[\d.]+/g); if (_m) { _r = +_m[0]; _g = +_m[1]; _b = +_m[2]; } }
-        if (_r != null) _d = (0.2126*_r + 0.7152*_g + 0.0722*_b) / 255 < 0.5;
-      } else if (hass && hass.themes) { _d = !!hass.themes.darkMode; }
-      this.classList.toggle('bento-dark', _d);
-    } catch (e) {}
+    // Theme luminance reads computed CSS. Only a new HA themes object (or a
+    // first connection, see connectedCallback) can change it; ordinary state
+    // pushes reuse the same themes reference and must not force style reads.
+    if (!this._themeApplied || this._hass?.themes !== hass?.themes) this._applyTheme(hass);
 
     if (hass?.language) this._lang = hass.language.startsWith('pl') ? 'pl' : 'en';
     this._hass = hass;
@@ -1332,20 +1386,25 @@ class HAYamlChecker extends HTMLElement {
       if (this._pasteValidatedValue !== null) {
         this._pasteErrors = this._validateYAML(this._pasteValidatedValue);
       }
-      const active = this.shadowRoot.activeElement;
-      const editor = active?.id === 'yaml-input' || active?.id === 'template-input';
-      const selection = editor ? {
-        id: active.id, start: active.selectionStart, end: active.selectionEnd,
-        direction: active.selectionDirection, scrollTop: active.scrollTop,
-      } : null;
+      // _render keeps drafts, focus, selection, open details and inner scroll.
       this._render();
-      if (selection) {
-        const current = this.shadowRoot.getElementById(selection.id);
-        current?.focus({ preventScroll: true });
-        current?.setSelectionRange(selection.start, selection.end, selection.direction);
-        if (current) current.scrollTop = selection.scrollTop;
-      }
     }
+  }
+
+  _applyTheme(hass) {
+    this._themeApplied = this.isConnected;
+    try {
+      const style = this.isConnected ? getComputedStyle(this) : null;
+      var _bg = style ? (style.getPropertyValue('--card-background-color') || style.getPropertyValue('--primary-background-color') || '').trim() : '';
+      var _d = false;
+      if (_bg) {
+        var _h, _r, _g, _b, _m;
+        if (_bg.charAt(0) === '#') { _h = _bg.slice(1); if (_h.length === 3) _h = _h.replace(/(.)/g, '$1$1'); _r = parseInt(_h.slice(0,2),16); _g = parseInt(_h.slice(2,4),16); _b = parseInt(_h.slice(4,6),16); }
+        else { _m = _bg.match(/[\d.]+/g); if (_m) { _r = +_m[0]; _g = +_m[1]; _b = +_m[2]; } }
+        if (_r != null) _d = (0.2126*_r + 0.7152*_g + 0.0722*_b) / 255 < 0.5;
+      } else if (hass && hass.themes) { _d = !!hass.themes.darkMode; }
+      this.classList.toggle('bento-dark', _d);
+    } catch (e) {}
   }
 
   get _t() {
@@ -1571,16 +1630,13 @@ class HAYamlChecker extends HTMLElement {
   }
 
   setConfig(config) {
+    if (JSON.stringify(this._config) === JSON.stringify(config || {})) return;
     this._invalidateReportSource();
     this._config = config || {};
-    // Load persisted UI state
-    try {
-      const _saved = localStorage.getItem('ha-tools-yaml-checker-settings');
-      if (_saved) {
-        const _s = JSON.parse(_saved);
-        if (_s._activeTab) this._activeTab = _s._activeTab;
-      }
-    } catch(e) { console.debug('[ha-yaml-checker] caught:', e); }
+    const tabs = ['config-check','entity-validator','file-scanner','paste-validate','template-tester','common-issues'];
+    const requested = tabs.includes(this._config.default_tab) ? this._config.default_tab : 'config-check';
+    if (this._config.default_tab !== undefined && this._configuredTab !== requested) this._activeTab = requested;
+    this._configuredTab = requested;
     if (this._hass) this._render();
   }
 
@@ -1698,6 +1754,7 @@ class HAYamlChecker extends HTMLElement {
   }
 
   connectedCallback() {
+    if (this._hass) this._applyTheme(this._hass);
     this._listenReportConnection(this._hass?.connection);
     window.addEventListener('offline', this._reportOffline);
     window.addEventListener('online', this._reportOffline);
@@ -1759,11 +1816,11 @@ class HAYamlChecker extends HTMLElement {
         return [{ message: JSON.stringify(raw) }];
       };
       this._checkResult = {
-        ok: result.result === 'valid' ? true : result.result === 'invalid' ? false : null,
+        ok: result.result === 'valid' && !parseMessages(rawErrors).length ? true : result.result === 'invalid' || parseMessages(rawErrors).length ? false : null,
         errors: parseMessages(rawErrors),
         warnings: parseMessages(rawWarnings),
         raw: result,
-        ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')),
+        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
       };
     } catch (e) {
       if (!context.current()) return;
@@ -1771,7 +1828,7 @@ class HAYamlChecker extends HTMLElement {
         ok: null,
         errors: [],
         warnings: [],
-        ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')),
+        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
         note: this._lang === 'pl' ? 'Nie udało się uruchomić natywnej walidacji HA; wynik nieznany.' : 'Home Assistant validation could not run; result unknown.',
         apiError: true,
       };
@@ -1966,11 +2023,11 @@ class HAYamlChecker extends HTMLElement {
         sceneRefs,
         inputRefs,
         checkedCount: new Set(checked).size,
-        ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')),
+        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
       };
     } catch (e) {
       if (!context.current()) return;
-      this._entityResult = { error: this._errorMessage(e), ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')) };
+      this._entityResult = { error: this._errorMessage(e), ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) };
     }
 
     this._finishReport(reportToken, this._entityResult);
@@ -2049,7 +2106,7 @@ class HAYamlChecker extends HTMLElement {
         configDir: configInfo.config_dir || '?',
         components: configInfo.components ? configInfo.components.length : '?',
         unit: configInfo.unit_system ? configInfo.unit_system.length_unit || 'km' : '?',
-        ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')),
+        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
         fileSyntaxAvailable: scannedFiles !== null,
         files: HAYamlChecker.KEY_FILES.map(f => ({ ...f, status: scannedFiles?.get(f.path)?.status || 'unknown',
           reason: scannedFiles?.get(f.path)?.reason, line: scannedFiles?.get(f.path)?.line,
@@ -2059,7 +2116,7 @@ class HAYamlChecker extends HTMLElement {
       if (!context.current()) return;
       this._scanResult = {
         files: HAYamlChecker.KEY_FILES.map(f => ({ ...f, status: 'unknown' })),
-        ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')),
+        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
         error: this._errorMessage(e),
       };
     }
@@ -2086,11 +2143,11 @@ class HAYamlChecker extends HTMLElement {
     try {
       const result = await hass.callApi('POST', 'template', { template });
       if (sequence !== this._templateCheckSeq) return;
-      this._templateResult = { ok: true, value: result, ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')) };
+      this._templateResult = { ok: true, value: result, ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) };
     } catch (e) {
       if (!context.current()) return;
       if (sequence !== this._templateCheckSeq) return;
-      this._templateResult = { ok: false, error: this._errorMessage(e), ts: new Date().toLocaleTimeString((this._lang === 'pl' ? 'pl-PL' : 'en-US')) };
+      this._templateResult = { ok: false, error: this._errorMessage(e), ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) };
     }
 
     this._finishReport(reportToken, this._templateResult);
@@ -2111,7 +2168,7 @@ class HAYamlChecker extends HTMLElement {
     this._pasteSyntax = { status: 'checking' };
     this._refreshTab('paste-validate');
     const installed = hass?.config?.components?.includes('ha_yaml_checker');
-    if (!installed || !hass?.user?.is_admin) {
+    if (!installed || !hass.user) {
       this._pasteSyntax = { status: 'unsupported' };
       this._finishReport(reportToken, {syntax:this._pasteSyntax,heuristic:this._pasteErrors});
       this._refreshTab('paste-validate');
@@ -2123,10 +2180,10 @@ class HAYamlChecker extends HTMLElement {
       this._pasteSyntax = result?.schema === 'ha-yaml-syntax-v1'
         && ['valid', 'invalid', 'unsupported'].includes(result.status)
         ? result : { status: 'unavailable' };
-    } catch (_) {
-      if (!context.current()) return;
-      if (sequence !== this._pasteCheckSeq) return;
-      this._pasteSyntax = { status: 'unavailable' };
+    } catch (error) {
+      if (!context.current() || sequence !== this._pasteCheckSeq) return;
+      const unsupported = ['unauthorized', 'unknown_command'].includes(error?.code);
+      this._pasteSyntax = { status: unsupported ? 'unsupported' : 'unavailable' };
     }
     this._finishReport(reportToken, {syntax:this._pasteSyntax,heuristic:this._pasteErrors});
     this._refreshTab('paste-validate');
@@ -2392,6 +2449,7 @@ class HAYamlChecker extends HTMLElement {
   _render() {
     if (!this._hass) return;
     const tabFocus = _rememberTabFocus(this);
+    const view = _captureViewState(this.shadowRoot);
     this._exportDialog?.cancel();
     this.shadowRoot.innerHTML = `<style>${haToolsBentoCSS}
 /* === HA Tools split — premium banners (donate / intro / prereq) === */
@@ -2453,7 +2511,8 @@ ${this._css()}
 .card { container-type: inline-size; }
 .stats-grid.system-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .stat-card { min-width: 0; }
-.stat-label, .stat-value { overflow-wrap: anywhere; }
+.stat-label { overflow-wrap: break-word; }
+.stat-value { overflow-wrap: anywhere; }
 @container (max-width: 420px) {
   .stats-grid, .stats-grid.system-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -2491,9 +2550,11 @@ ${this._css()}
         }
 
 ${_RESPONSIVE_CONTROL_CSS}
+:host .tabs.compact-hidden, :host .ht-tab-picker.compact-hidden { display:none !important; }
 </style>${this._html()}`
     this._attachEvents();
     _bindResponsiveTabs(this, tabFocus);
+    _restoreViewState(this.shadowRoot, view, !tabFocus);
   }
   _html() {
     return `
@@ -2501,13 +2562,13 @@ ${_RESPONSIVE_CONTROL_CSS}
         <div class="card-header" style="flex-wrap:wrap">
           <span class="card-title-icon">🔍</span>
           <h2>${this._esc(this._config.title || "YAML Checker")}</h2>
-          <span class="version-badge">v5.1.2</span>
-          <button type="button" id="btn-export-report" class="btn" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
-        
+          <span class="version-badge">v5.3.0</span>
+          <button type="button" id="btn-export-report" ${this._config.compact === true ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:break-word">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
+          <button type="button" id="btn-guide" class="btn btn-secondary" ${this._config.compact === true ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>
         ${this._hass?.user?.is_admin === true ? `<div class="info-box" role="status" data-migration-notice>${this._lang === 'pl' ? 'YAML Checker przejdzie w domyślnym katalogu HACS z kategorii Dashboard do Integration. Zachowaj obecną kartę i zasób, aż sprawdzisz działanie integracji i nowej karty zgodnie z instrukcją.' : 'YAML Checker will move from Dashboard to Integration in the default HACS catalog. Keep the existing card and resource until you have verified the integration and new card using the instructions.'} <a href="https://github.com/MacSiem/ha-yaml-checker#installation" target="_blank" rel="noopener noreferrer">${this._lang === 'pl' ? 'Instrukcja migracji' : 'Migration instructions'}</a></div>` : ''}
-        <div class="tabs" id="tabs" role="tablist">
-          ${['config-check','entity-validator','file-scanner','paste-validate','template-tester','common-issues'].map(t => `
+        <div class="tabs ${this._config.compact === true ? 'compact-hidden' : ''}" id="tabs" role="tablist">
+          ${['config-check','entity-validator','file-scanner','paste-validate','template-tester'].map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{
                 'config-check': this._lang === 'pl' ? 'Sprawdzanie konfiguracji' : 'Config Check',
                 'entity-validator': this._lang === 'pl' ? 'Walidator encji' : 'Entity Validator',
@@ -2527,8 +2588,8 @@ ${_RESPONSIVE_CONTROL_CSS}
             </button>
           `).join('')}
         </div>
-        <div id="tab-content">${this._renderTabContent()}</div>
-        ${this._hass?.user?.is_admin && this._config?.show_support !== false && !this._supportDismissed() ? `<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline">${this._lang === 'pl' ? 'Opcjonalne wsparcie HA Tools' : 'Optional support for HA Tools'}</a><button type="button" class="support-dismiss" aria-label="${this._lang === 'pl' ? 'Ukryj odnośnik wsparcia' : 'Dismiss support link'}" style="margin-left:auto;padding:2px 6px;min-height:44px;min-width:44px;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button></div>` : ''}
+        <div id="tab-content">${this._config.compact === true ? this._renderConfigCheck() : this._renderTabContent()}</div>
+        ${this._config.compact !== true && this._hass?.user?.is_admin && this._config?.show_support !== false && !this._supportDismissed() ? `<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline">${this._lang === 'pl' ? 'Opcjonalne wsparcie HA Tools' : 'Optional support for HA Tools'}</a><button type="button" class="support-dismiss" aria-label="${this._lang === 'pl' ? 'Ukryj odnośnik wsparcia' : 'Dismiss support link'}" style="margin-left:auto;padding:2px 6px;min-height:44px;min-width:44px;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button></div>` : ''}
       </div>
     `;
   }
@@ -2551,10 +2612,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     const adminHint = this._lang === 'pl' ? 'Sprawdzenie konfiguracji HA wymaga konta administratora.' : 'Checking the Home Assistant configuration requires an administrator account.';
     return `
       <div class="tab-pane active" data-tab="config-check">
-        <div class="info-box">
-          <span class="info-icon">ℹ️</span>
-          <div>${this._t.checkConfigInfo}</div>
-        </div>
+        ${this._config.compact === true ? '' : `<div class="info-box"><span class="info-icon">ℹ️</span><div>${this._t.checkConfigInfo}</div></div>`}
         ${this._checkLoading ? '<div class="loading-wrap"><div class="spinner"></div> ' + this._t.checkingConfig + '</div>' : ''}
         ${!admin ? '<div class="info-box" role="status">' + adminHint + '</div>' : ''}
         ${admin && !this._checkLoading && !r ? '<div class="empty-hint">' + this._t.clickToCheck + '</div>' : ''}
@@ -2588,7 +2646,6 @@ ${_RESPONSIVE_CONTROL_CSS}
       ${r.warnings.length ? `<div class="issue-section"><h3>${this._t.warnings} (${r.warnings.length})</h3>
         ${r.warnings.map(w => `<div class="issue-item warning"><span class="issue-icon">⚠️</span><div>${this._esc(w.message || JSON.stringify(w))}</div></div>`).join('')}
       </div>` : ''}
-      ${r.ok === true && !r.errors.length && !r.warnings.length ? `<div class="all-good">✅ ${this._t.allOk}</div>` : ''}
     `;
   }
 
@@ -2884,7 +2941,7 @@ ${_RESPONSIVE_CONTROL_CSS}
   }
 
   _refreshTab(tab) {
-    if (this._activeTab === tab) this._updateTab(tab);
+    if (this._activeTab === tab || (this._config.compact === true && tab === 'config-check')) this._updateTab(tab);
   }
 
   _updateTab(tab) {
@@ -2893,7 +2950,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     if (!content) { this._render(); return; }
     this._activeTab = tab;
     history.replaceState(null, '', location.pathname + '#' + this._toolId + '/' + this._activeTab);
-    try { localStorage.setItem('ha-tools-yaml-checker-settings', JSON.stringify({ _activeTab: this._activeTab })); } catch(e) { console.debug('[ha-yaml-checker] caught:', e); }
+    try { localStorage.setItem('ha-tools-yaml-checker-settings', JSON.stringify({ _activeTab: this._activeTab })); } catch (_) {}
     // Update tab buttons
     this.shadowRoot.querySelectorAll('.tab-btn').forEach(b => {
       b.classList.toggle('active', b.dataset.tab === tab);
@@ -2904,7 +2961,11 @@ ${_RESPONSIVE_CONTROL_CSS}
     const editor = active?.id === 'yaml-input' || active?.id === 'template-input';
     const selection = editor ? {id: active.id, start: active.selectionStart,
       end: active.selectionEnd, direction: active.selectionDirection, scrollTop: active.scrollTop} : null;
-    content.innerHTML = this._renderTabContent();
+    const priorHeight = content.getBoundingClientRect().height;
+    const refresh = this._activeTab === tab && (this._checkLoading || this._scanLoading || this._entityLoading || this._templateLoading);
+    content.innerHTML = this._config.compact === true ? this._renderConfigCheck() : this._renderTabContent();
+    if (refresh && priorHeight) content.style.minHeight = `${priorHeight}px`;
+    else content.style.minHeight = '';
     this._attachEventListeners();
     if (selection) {
       const current = this.shadowRoot.getElementById(selection.id);
@@ -2919,6 +2980,7 @@ ${_RESPONSIVE_CONTROL_CSS}
   }
 
   _attachEvents() {
+    this.shadowRoot.querySelector('#btn-guide')?.addEventListener('click', () => this._updateTab('common-issues'));
     this.shadowRoot.querySelector('#btn-export-report')?.addEventListener('click', event => this._openYamlReport(event.currentTarget));
     this.shadowRoot.querySelector('.support-dismiss')?.addEventListener('click', () => {
       try { localStorage.setItem('ha-yaml-checker-support-dismissed', '1'); } catch (_) {}
@@ -3019,8 +3081,8 @@ ${_RESPONSIVE_CONTROL_CSS}
       .card { background: var(--bg); border-radius: var(--radius); overflow: visible; font-family: 'Inter', -apple-system, sans-serif; color: var(--text); }
       .card-header { display: flex; align-items: center; gap: 10px; padding: 16px 20px 12px; border-bottom: 1px solid var(--border); }
       .card-title-icon { font-size: 22px; }
-      .card-header h2 { margin: 0; font-size: 16px; font-weight: 700; flex: 1; min-width: 0; overflow-wrap: anywhere; }
-      .version-badge { font-size: 11px; background: rgba(59,130,246,0.1); color: var(--primary); border: 1px solid rgba(59,130,246,0.3); border-radius: 20px; padding: 2px 8px; font-weight: 600; }
+      .card-header h2 { margin: 0; font-size: 16px; font-weight: 700; flex: 1 1 8rem; min-width: 0; overflow-wrap: break-word; }
+      .version-badge { white-space: nowrap; flex: 0 0 auto; font-size: 11px; background: rgba(59,130,246,0.1); color: var(--primary); border: 1px solid rgba(59,130,246,0.3); border-radius: 20px; padding: 2px 8px; font-weight: 600; }
       .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
       .tabs::-webkit-scrollbar { display: none; }
       .tab-btn { flex: 1; min-width: fit-content; padding: 10px 10px; border: none; background: none; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid transparent; transition: all 0.2s; white-space: nowrap; }
@@ -3028,7 +3090,8 @@ ${_RESPONSIVE_CONTROL_CSS}
       .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
       .tab-pane { padding: 16px 20px; }
       .paste-wrap { display: flex; flex-direction: column; gap: 12px; }
-      .paste-toolbar { display: flex; align-items: center; justify-content: space-between; }
+      .paste-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+      .paste-label { min-width: 0; overflow-wrap: break-word; }
       .paste-label { font-size: 13px; font-weight: 600; }
       .yaml-textarea { width: 100%; min-height: 180px; font-family: 'Fira Code','Consolas',monospace; font-size: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: rgba(0,0,0,0.02); color: var(--text); resize: vertical; box-sizing: border-box; outline: none; line-height: 1.6; }
       .yaml-textarea:focus { border-color: var(--primary); }
@@ -3040,16 +3103,18 @@ ${_RESPONSIVE_CONTROL_CSS}
       .info-box code { background: rgba(0,0,0,0.07); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
       .note-box { padding: 10px 14px; background: rgba(59,130,246,0.06); border: 1px solid rgba(59,130,246,0.2); border-radius: 8px; font-size: 12px; color: var(--text-secondary); margin: 8px 0; }
       .btn { padding: 10px 18px; border: none; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600; transition: all 0.2s; display: inline-flex; align-items: center; gap: 6px; }
-      .btn-primary { background: var(--primary); color: white; }
+      .btn-primary { background: #1d4ed8; color: #fff; }
+      [hidden] { display:none !important; }
+      .btn-secondary { background: transparent; color: var(--primary-text-color,#1e293b); border: 1px solid var(--divider-color,#64748b); }
       .btn-primary:hover { opacity: 0.9; }
       .btn-sm { padding: 5px 10px; font-size: 12px; background: rgba(0,0,0,0.05); color: var(--text); border-radius: 6px; border: none; cursor: pointer; }
       .btn-sm:hover { background: rgba(0,0,0,0.1); }
-      .result-header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 10px; margin-bottom: 12px; }
+      .result-header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 10px; margin-bottom: 12px; }
       .result-header.success { background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.25); }
       .result-header.error { background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.25); }
       .result-header.warning { background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.25); }
       .result-icon { font-size: 22px; }
-      .result-header div { flex: 1; }
+      .result-header div { flex: 1 1 10rem; min-width: 0; overflow-wrap: break-word; }
       .result-header strong { display: block; font-size: 14px; }
       .result-header small { color: var(--text-secondary); font-size: 12px; }
       .issue-section { margin: 10px 0; }
@@ -3059,6 +3124,8 @@ ${_RESPONSIVE_CONTROL_CSS}
       .issue-item.warning { background: rgba(245,158,11,0.06); border-left: 3px solid var(--warning); }
       .issue-item.info { background: rgba(59,130,246,0.06); border-left: 3px solid var(--primary); }
       .issue-icon { flex-shrink: 0; font-size: 14px; margin-top: 1px; }
+      .issue-item > div { flex: 1 1 0; min-width: 0; overflow-wrap: break-word; }
+      .issue-item strong { overflow-wrap: anywhere; }
       .all-good { text-align: center; padding: 20px; font-size: 15px; color: var(--success); font-weight: 600; }
       .error-box { padding: 10px 14px; background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.25); border-radius: 8px; font-size: 12px; margin-top: 10px; }
       .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
@@ -3070,13 +3137,14 @@ ${_RESPONSIVE_CONTROL_CSS}
       .empty-hint { text-align: center; color: var(--text-secondary); font-size: 13px; padding: 20px; }
       .file-list-header { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
       .file-list { display: flex; flex-direction: column; gap: 6px; }
-      .file-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: rgba(0,0,0,0.02); border: 1px solid var(--border); border-radius: 8px; }
+      .file-item { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; background: rgba(0,0,0,0.02); border: 1px solid var(--border); border-radius: 8px; }
       .file-icon { font-size: 16px; flex-shrink: 0; }
-      .file-info { flex: 1; }
-      .file-path { font-size: 13px; font-weight: 600; font-family: monospace; }
+      .file-info { flex: 1 1 10rem; min-width: 0; }
+      .file-path { font-size: 13px; font-weight: 600; font-family: monospace; overflow-wrap: anywhere; }
+      .file-desc { overflow-wrap: break-word; }
       .file-desc { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
-      .file-status-icon { font-size: 14px; flex-shrink: 0; }
-      .badge { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 10px; margin-left: 6px; vertical-align: middle; }
+      .file-status-icon { font-size: 14px; flex: 0 0 auto; white-space: nowrap; }
+      .badge { display: inline-block; white-space: nowrap; flex: 0 0 auto; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 10px; margin-left: 6px; vertical-align: middle; }
       .badge.critical,.badge.error { background: rgba(239,68,68,0.15); color: var(--error); }
       .badge.warning { background: rgba(245,158,11,0.15); color: var(--warning); }
       .badge.info { background: rgba(59,130,246,0.15); color: var(--primary); }
@@ -3086,9 +3154,9 @@ ${_RESPONSIVE_CONTROL_CSS}
       .common-item.error { border-left: 3px solid var(--error); }
       .common-item.warning { border-left: 3px solid var(--warning); }
       .common-item.info { border-left: 3px solid var(--primary); }
-      .common-item-header { display: flex; align-items: center; gap: 8px; padding: 10px 14px 6px; font-size: 13px; }
-      .common-item-header strong { flex: 1; }
-      .common-item-desc { padding: 0 14px 10px; font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
+      .common-item-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px 6px; font-size: 13px; }
+      .common-item-header strong { flex: 1 1 8rem; min-width: 0; overflow-wrap: break-word; }
+      .common-item-desc { overflow-wrap: break-word; padding: 0 14px 10px; font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
       .paste-results { display: flex; flex-direction: column; gap: 6px; }
     `;
   }
@@ -3162,4 +3230,6 @@ if (!customElements.get('ha-yaml-checker-editor')) { customElements.define('ha-y
 })();
 
 window.customCards = window.customCards || [];
-window.customCards.push({ type: 'ha-yaml-checker', name: 'YAML Checker', description: 'YAML validator: config check, entities, templates', preview: false });
+if (!window.customCards.some(c => c && c.type === 'ha-yaml-checker')) {
+  window.customCards.push({ type: 'ha-yaml-checker', name: 'YAML Checker', description: 'YAML validator: config check, entities, templates', preview: false });
+}

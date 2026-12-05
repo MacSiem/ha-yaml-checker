@@ -19,7 +19,7 @@ function fixture(language = 'en') {
 }
 
 function tab(card, name) {
-  card.shadowRoot.querySelector(`[data-tab="${name}"].tab-btn`).click();
+  (name === 'common-issues' ? card.shadowRoot.querySelector('#btn-guide') : card.shadowRoot.querySelector(`[data-tab="${name}"].tab-btn`)).click();
 }
 
 test('ordinary hass language updates refresh the active guide and navigation for each card', () => {
