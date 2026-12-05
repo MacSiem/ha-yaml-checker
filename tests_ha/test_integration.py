@@ -340,11 +340,12 @@ async def test_daily_scan_option_is_off_by_default_and_runs_when_enabled(hass, m
     start = len(calls)
     target = dt_util.now().replace(hour=3, minute=17, second=0, microsecond=0) + timedelta(days=1)
     async_fire_time_changed(hass, target)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert len(calls) == start
     hass.config_entries.async_update_entry(entry, options={CONF_DAILY_SCAN: True})
     await hass.async_block_till_done()
     start = len(calls)
     async_fire_time_changed(hass, target + timedelta(days=1))
-    await hass.async_block_till_done()
+    # Time-change callbacks run as background tasks; wait for them too.
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert len(calls) == start + 1
