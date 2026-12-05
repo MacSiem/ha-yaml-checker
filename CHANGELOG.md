@@ -1,4 +1,4 @@
-## 5.3.0 (Unreleased)
+## 5.3.0 (2026-12-05)
 
 - Add file scan status entities and repairs, with explicit incomplete and unreadable results.
 - Improve card navigation and status presentation.
