@@ -1,6 +1,6 @@
 # YAML Checker
 
-![Preview](banner.png)
+![YAML Checker — find YAML problems before a restart](banner.png)
 
 Inspect Home Assistant configuration from a Lovelace card — run HA's own
 config check, find possible broken references in readable automations,
