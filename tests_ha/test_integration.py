@@ -407,7 +407,6 @@ async def test_scan_response_reports_what_is_not_covered(hass, monkeypatch):
 
 
 async def test_button_press_forwards_to_scan_action_with_presser_context(hass, hass_admin_user, monkeypatch):
-    from homeassistant.const import EVENT_CALL_SERVICE
     from homeassistant.core import Context
     from homeassistant.exceptions import Unauthorized
     from homeassistant.helpers import entity_registry as er
@@ -418,18 +417,24 @@ async def test_button_press_forwards_to_scan_action_with_presser_context(hass, h
     button = er.async_get(hass).async_get_entity_id("button", DOMAIN, f"{entry.entry_id}_check")
     # A household member may press buttons; the scan action itself refuses non-administrators.
     member = await hass.auth.async_create_user("Member", group_ids=["system-users"])
+    registry_class = type(hass.services)
+    original = registry_class.async_call
     calls = []
-    hass.bus.async_listen(EVENT_CALL_SERVICE, lambda event: calls.append(event))
+
+    async def spy(self, domain, service, service_data=None, blocking=False, context=None, *args, **kwargs):
+        calls.append((domain, service, context.user_id if context else None))
+        return await original(self, domain, service, service_data, blocking, context, *args, **kwargs)
+
+    monkeypatch.setattr(registry_class, "async_call", spy)
+    before = entry.runtime_data.coordinator.last_checked
     with pytest.raises(Unauthorized):
         await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True,
                                        context=Context(user_id=member.id))
-    scans = [event for event in calls if event.data["domain"] == DOMAIN]
-    assert scans and scans[-1].context.user_id == member.id
-    before = entry.runtime_data.coordinator.last_checked
+    assert (DOMAIN, "scan", member.id) in calls
+    assert entry.runtime_data.coordinator.last_checked == before
     await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True,
                                    context=Context(user_id=hass_admin_user.id))
-    scans = [event for event in calls if event.data["domain"] == DOMAIN]
-    assert scans[-1].context.user_id == hass_admin_user.id
+    assert calls[-1] == (DOMAIN, "scan", hass_admin_user.id)
     assert entry.runtime_data.coordinator.last_checked != before
 
 
