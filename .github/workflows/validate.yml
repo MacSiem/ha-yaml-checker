@@ -40,3 +40,5 @@ jobs:
           npm ci >/dev/null 2>&1
           node --test tests/*.test.cjs
           node .github/smoke.cjs
+      - name: Vendored shared modules match their reviewed sources
+        run: node scripts/sync-report-vendors.cjs

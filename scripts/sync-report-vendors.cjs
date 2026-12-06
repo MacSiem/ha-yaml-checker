@@ -23,7 +23,21 @@ for(const [name,file,transform]of units) {
  if(process.argv.includes('--write')) card=card.slice(0,first)+expected+card.slice(last+end.length);
  else if(card.slice(first,last+end.length)!==expected)throw new Error('Runtime/source drift: '+name);
 }
-if((card.match(/function createUiV3\(/g)||[]).length!==1 || (card.match(/function createExportDialog\(/g)||[]).length!==1 || (card.match(/function createYamlReports\(/g)||[]).length!==1)throw new Error('Competing factories');
+// DB1 card layout: byte copy of ha-tools-shared between HA_CARD_LAYOUT markers,
+// with the module version and source hash on the provenance line above them.
+{
+ const file='shared/ha-tools-card-layout.js',entry=provenance.files[file];
+ const source=fs.readFileSync(path.join(root,file),'utf8'),digest=hash(source);
+ const runtime=source.split('// Node tests use the canonical factory;')[0].trimEnd();
+ if(digest!==entry.sourceSha256 || hash(runtime)!==entry.runtimeSha256) throw new Error('Reviewed source/provenance drift: '+file);
+ const pattern=/^\/\/ Provenance: ha-tools-shared shared\/ha-tools-card-layout\.js \S+ SHA256 \S+\n\/\/ HA_CARD_LAYOUT_START\n[\s\S]*?\/\/ HA_CARD_LAYOUT_END$/gm;
+ const found=card.match(pattern)||[];
+ if(found.length!==1)throw new Error('Missing or competing local vendor: HA_CARD_LAYOUT');
+ const expected=`// Provenance: ha-tools-shared ${file} ${entry.version} SHA256 ${digest}\n// HA_CARD_LAYOUT_START\n${runtime}\n// HA_CARD_LAYOUT_END`;
+ if(process.argv.includes('--write')) card=card.replace(pattern,()=>expected);
+ else if(found[0]!==expected)throw new Error('Runtime/source drift: HA_CARD_LAYOUT');
+}
+if((card.match(/function createUiV3\(/g)||[]).length!==1 || (card.match(/function createExportDialog\(/g)||[]).length!==1 || (card.match(/function createYamlReports\(/g)||[]).length!==1 || (card.match(/function createCardLayoutV1\(/g)||[]).length!==1)throw new Error('Competing factories');
 for(const file of ['ha-yaml-checker.js','custom_components/ha_yaml_checker/www/ha-yaml-checker.js']) {
  const target=path.join(root,file);
  if(process.argv.includes('--write'))fs.writeFileSync(target,card);

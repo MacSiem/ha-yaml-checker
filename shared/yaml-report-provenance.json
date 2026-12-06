@@ -21,6 +21,13 @@
       "runtimeSha256": "fbe474c141a52205165ebe38e26e4139ee25585f1bd85e9e42bfbd1d17871008",
       "origin": "YAML Checker reviewed explicit report policy",
       "transform": "strip Node-only footer"
+    },
+    "shared/ha-tools-card-layout.js": {
+      "sourceSha256": "63c748d9cce9dd07af85b92c508cb720ab616bd8aff2348e3fa59c0c72299617",
+      "runtimeSha256": "6e109a33b956eca01c91072254e2317d6fdbc5d083a4ea64be9670eb34350902",
+      "origin": "ha-tools-shared/shared/ha-tools-card-layout.js@b75c925d1bf3f26bedf04d46d859b155672b0721",
+      "version": "1.0.0",
+      "transform": "strip Node-only footer"
     }
   }
 }
