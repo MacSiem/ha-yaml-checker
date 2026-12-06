@@ -35,6 +35,12 @@
       },
       "issues_found": {
         "name": "Issues found"
+      },
+      "warnings": {
+        "name": "Scan warnings"
+      },
+      "files_scanned": {
+        "name": "Files scanned"
       }
     },
     "button": {
@@ -52,7 +58,7 @@
   "services": {
     "scan": {
       "name": "Scan configuration files",
-      "description": "Runs the read-only top-level YAML syntax scan (administrators only) and returns file counts, error and warning counts, and file and line locations. Never returns file contents or secrets.",
+      "description": "Runs the read-only top-level YAML syntax scan (administrators only) and returns file counts, error and warning counts, file and line locations, and how many !include references (packages included) were not opened. Never returns file contents or secrets.",
       "fields": {
         "max_issues": {
           "name": "Maximum issues",

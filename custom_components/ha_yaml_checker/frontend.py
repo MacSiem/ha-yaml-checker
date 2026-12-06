@@ -43,7 +43,7 @@ async def async_register_static(hass: HomeAssistant) -> None:
         return
     www = Path(__file__).parent / "www"
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(STATIC_URL_BASE, str(www), cache_headers=False)]
+        [StaticPathConfig(STATIC_URL_BASE, str(www), cache_headers=True)]
     )
     hass.data[DATA_STATIC] = True
 

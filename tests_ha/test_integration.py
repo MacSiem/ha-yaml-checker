@@ -349,3 +349,120 @@ async def test_daily_scan_option_is_off_by_default_and_runs_when_enabled(hass, m
     # Time-change callbacks run as background tasks; wait for them too.
     await hass.async_block_till_done(wait_background_tasks=True)
     assert len(calls) == start + 1
+
+
+def _scan_with_includes(_path):
+    result = _scan_with_issues(_path)
+    result["files"][0]["includes"] = 4
+    result["not_covered"] = {"include_references": 4}
+    return result
+
+
+async def test_entities_names_categories_icons_and_counts(hass, monkeypatch):
+    from homeassistant.const import EntityCategory
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+
+    monkeypatch.setattr(yaml_coordinator, "scan_files", _scan_with_includes)
+    entry = await _setup(hass)
+    registry = er.async_get(hass)
+    expected = {
+        ("binary_sensor", "configuration_problem"): None,
+        ("sensor", "last_checked"): None,
+        ("sensor", "issues_found"): None,
+        ("sensor", "warnings"): None,
+        ("sensor", "files_scanned"): EntityCategory.DIAGNOSTIC,
+        ("button", "check"): None,
+    }
+    ids = {}
+    for (domain, key), category in expected.items():
+        entity_id = registry.async_get_entity_id(domain, DOMAIN, f"{entry.entry_id}_{key}")
+        assert entity_id, key
+        item = registry.async_get(entity_id)
+        assert item.translation_key == key and item.has_entity_name and item.entity_category == category
+        ids[key] = entity_id
+    assert hass.states.get(ids["issues_found"]).state == "2"
+    assert hass.states.get(ids["warnings"]).state == "1"
+    assert hass.states.get(ids["warnings"]).attributes["state_class"] == "measurement"
+    files = hass.states.get(ids["files_scanned"])
+    assert files.state == "3" and files.attributes["state_class"] == "measurement"
+    assert files.attributes["includes_not_checked"] == 4
+    assert hass.states.get(ids["configuration_problem"]).state == "on"
+    # Counts only: no file names, paths or lines in any attribute.
+    for entity_id in ids.values():
+        assert ".yaml" not in repr(dict(hass.states.get(entity_id).attributes))
+
+
+async def test_scan_response_reports_what_is_not_covered(hass, monkeypatch):
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+
+    monkeypatch.setattr(yaml_coordinator, "scan_files", _scan_with_includes)
+    await _setup(hass)
+    response = await hass.services.async_call(DOMAIN, "scan", {}, blocking=True, return_response=True)
+    assert response["scope"] == "top_level_syntax_only"
+    assert response["not_covered"] == {"include_references": 4}
+    monkeypatch.setattr(yaml_coordinator, "scan_files", _scan_with_issues)
+    response = await hass.services.async_call(DOMAIN, "scan", {}, blocking=True, return_response=True)
+    assert response["not_covered"] == {"include_references": None}
+
+
+async def test_button_press_forwards_to_scan_action_with_presser_context(hass, hass_admin_user, monkeypatch):
+    from homeassistant.const import EVENT_CALL_SERVICE
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+
+    monkeypatch.setattr(yaml_coordinator, "scan_files", lambda _: {"files": [{"file": "configuration.yaml", "status": "pass"}]})
+    entry = await _setup(hass)
+    button = er.async_get(hass).async_get_entity_id("button", DOMAIN, f"{entry.entry_id}_check")
+    # A household member may press buttons; the scan action itself refuses non-administrators.
+    member = await hass.auth.async_create_user("Member", group_ids=["system-users"])
+    calls = []
+    hass.bus.async_listen(EVENT_CALL_SERVICE, lambda event: calls.append(event))
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True,
+                                       context=Context(user_id=member.id))
+    scans = [event for event in calls if event.data["domain"] == DOMAIN]
+    assert scans and scans[-1].context.user_id == member.id
+    before = entry.runtime_data.coordinator.last_checked
+    await hass.services.async_call("button", "press", {"entity_id": button}, blocking=True,
+                                   context=Context(user_id=hass_admin_user.id))
+    scans = [event for event in calls if event.data["domain"] == DOMAIN]
+    assert scans[-1].context.user_id == hass_admin_user.id
+    assert entry.runtime_data.coordinator.last_checked != before
+
+
+async def test_diagnostics_hold_counts_and_codes_only(hass, monkeypatch):
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+    from custom_components.ha_yaml_checker.const import VERSION
+    from custom_components.ha_yaml_checker.diagnostics import async_get_config_entry_diagnostics
+
+    monkeypatch.setattr(yaml_coordinator, "scan_files", _scan_with_includes)
+    entry = await _setup(hass)
+    data = await async_get_config_entry_diagnostics(hass, entry)
+    assert data["version"] == VERSION
+    assert data["options"] == {"show_panel": True, "allow_user_paste_check": False, "daily_scan": False}
+    scan = data["last_scan"]
+    assert (scan["errors"], scan["warnings"], scan["files_scanned"], scan["include_references_not_checked"]) == (2, 1, 3, 4)
+    assert scan["statuses"] == {"pass": 1, "fail": 2, "skipped": 3}
+    assert scan["skip_reasons"] == {"too_large": 1, "missing": 1, "secret_file": 1}
+    text = repr(data)
+    assert ".yaml" not in text and "/" not in text and "line" not in text
+
+
+async def test_bundled_card_is_served_with_cache_headers(hass, monkeypatch):
+    assert await async_setup_component(hass, "http", {})
+    seen = []
+    original = hass.http.async_register_static_paths
+
+    async def capture(configs):
+        seen.extend(configs)
+        return await original(configs)
+
+    monkeypatch.setattr(hass.http, "async_register_static_paths", capture)
+    await _setup(hass)
+    ours = [config for config in seen if config.url_path == "/ha_yaml_checker"]
+    assert ours and ours[0].cache_headers is True
+    # The resource URL changes with the bundle bytes, so caching never serves a stale card.
+    assert "&h=" in (await yaml_frontend.versioned_card_url(hass))

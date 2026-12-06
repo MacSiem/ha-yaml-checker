@@ -1,8 +1,30 @@
 {
   "entity": {
+    "binary_sensor": {
+      "configuration_problem": {
+        "default": "mdi:file-check-outline",
+        "state": {
+          "on": "mdi:file-alert-outline"
+        }
+      }
+    },
+    "button": {
+      "check": {
+        "default": "mdi:file-search-outline"
+      }
+    },
     "sensor": {
+      "last_checked": {
+        "default": "mdi:clock-check-outline"
+      },
       "issues_found": {
         "default": "mdi:file-alert-outline"
+      },
+      "warnings": {
+        "default": "mdi:file-question-outline"
+      },
+      "files_scanned": {
+        "default": "mdi:file-multiple-outline"
       }
     }
   },

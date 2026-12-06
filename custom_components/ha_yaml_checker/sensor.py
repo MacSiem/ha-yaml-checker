@@ -1,9 +1,13 @@
-"""Latest actual file scan: time and confirmed syntax errors."""
+"""Latest actual file scan: time, confirmed syntax errors, warnings and file count."""
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.const import EntityCategory
+
 from .entity import YAMLCheckerEntity
 
+
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([LastChecked(entry), IssuesFound(entry)])
+    async_add_entities([LastChecked(entry), IssuesFound(entry), Warnings(entry), FilesScanned(entry)])
+
 
 class LastChecked(YAMLCheckerEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.TIMESTAMP
@@ -30,6 +34,40 @@ class IssuesFound(YAMLCheckerEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
+        # Kept for automations written before the warnings and files sensors.
         if self.coordinator.errors is None:
             return None
         return {"warnings": self.coordinator.warnings, "files_scanned": self.coordinator.files_scanned}
+
+
+class Warnings(YAMLCheckerEntity, SensorEntity):
+    """Files the latest scan could not check (too large, unreadable, changing ...)."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry):
+        super().__init__(entry, "warnings")
+
+    @property
+    def native_value(self):
+        return self.coordinator.warnings
+
+
+class FilesScanned(YAMLCheckerEntity, SensorEntity):
+    """Top-level files whose syntax was checked; included files are counted, not opened."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry):
+        super().__init__(entry, "files_scanned")
+
+    @property
+    def native_value(self):
+        return self.coordinator.files_scanned
+
+    @property
+    def extra_state_attributes(self):
+        if self.coordinator.files_scanned is None:
+            return None
+        return {"includes_not_checked": self.coordinator.include_references}

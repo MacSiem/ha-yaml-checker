@@ -1,18 +1,19 @@
-"""Run an administrator-authorized bounded file scan."""
+"""Check now: forwards to the administrator-only ha_yaml_checker.scan action."""
 from homeassistant.components.button import ButtonEntity
-from homeassistant.exceptions import HomeAssistantError
+
+from .const import DOMAIN, SERVICE_SCAN
 from .entity import YAMLCheckerEntity
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([CheckButton(entry)])
+
 
 class CheckButton(YAMLCheckerEntity, ButtonEntity):
     def __init__(self, entry):
         super().__init__(entry, "check")
 
     async def async_press(self):
-        user_id = self._context.user_id if self._context else None
-        user = await self.hass.auth.async_get_user(user_id) if user_id else None
-        if user_id and (not user or not user.is_admin):
-            raise HomeAssistantError("Administrator access required")
-        await self.coordinator.async_scan(authorized=lambda: not user_id or bool(user and user.is_admin))
+        # The press context carries the user who pressed: the action itself
+        # rejects anyone who is not an administrator (automations run without a user).
+        await self.hass.services.async_call(DOMAIN, SERVICE_SCAN, {}, blocking=True, context=self._context)

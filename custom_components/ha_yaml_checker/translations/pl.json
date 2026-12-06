@@ -35,6 +35,12 @@
       },
       "issues_found": {
         "name": "Znalezione problemy"
+      },
+      "warnings": {
+        "name": "Ostrzeżenia skanu"
+      },
+      "files_scanned": {
+        "name": "Przeskanowane pliki"
       }
     },
     "button": {
@@ -52,7 +58,7 @@
   "services": {
     "scan": {
       "name": "Skanuj pliki konfiguracji",
-      "description": "Uruchamia skan składni YAML plików najwyższego poziomu tylko do odczytu (tylko administratorzy) i zwraca liczbę plików, błędów i ostrzeżeń oraz pliki i numery linii. Nigdy nie zwraca zawartości plików ani sekretów.",
+      "description": "Uruchamia skan składni YAML plików najwyższego poziomu tylko do odczytu (tylko administratorzy) i zwraca liczbę plików, błędów i ostrzeżeń, pliki i numery linii oraz liczbę odwołań !include (także pakietów), których skan nie otwiera. Nigdy nie zwraca zawartości plików ani sekretów.",
       "fields": {
         "max_issues": {
           "name": "Maksymalna liczba problemów",
