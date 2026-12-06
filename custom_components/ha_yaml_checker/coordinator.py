@@ -38,6 +38,12 @@ def _is_warning(row: dict[str, Any]) -> bool:
         reason == "secret_file" or (reason == "missing" and row.get("file") != "configuration.yaml")))
 
 
+def include_references(result: dict[str, Any] | None) -> int | None:
+    """Number of !include references the scan did not open (None when unknown)."""
+    value = ((result or {}).get("not_covered") or {}).get("include_references")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
 def summarize(result: dict[str, Any] | None, max_issues: int = DEFAULT_MAX_ISSUES) -> dict[str, Any]:
     """Bounded scan summary: fixed filenames, counts and locations only."""
     rows = (result or {}).get("files", [])
@@ -57,6 +63,8 @@ def summarize(result: dict[str, Any] | None, max_issues: int = DEFAULT_MAX_ISSUE
         "warnings": sum(1 for row in rows if _is_warning(row)),
         "issues": issues[:max_issues],
         "truncated": len(issues) > max_issues,
+        # What the scan does not check: included files are never opened.
+        "not_covered": {"include_references": include_references(result)},
     }
 
 
@@ -70,6 +78,7 @@ class ScanCoordinator:
         self.errors: int | None = None
         self.warnings: int | None = None
         self.files_scanned: int | None = None
+        self.include_references: int | None = None
         self._lock = asyncio.Lock()
 
     async def async_scan(self, scanner=None, authorized=None) -> dict[str, Any]:
@@ -85,6 +94,7 @@ class ScanCoordinator:
             self.result = result
             counts = summarize(result, 0)
             self.errors, self.warnings, self.files_scanned = counts["errors"], counts["warnings"], counts["files_scanned"]
+            self.include_references = include_references(result)
             if failures:
                 ir.async_create_issue(self.hass, DOMAIN, ISSUE_ID, is_fixable=False,
                     severity=ir.IssueSeverity.WARNING, translation_key="yaml_syntax_error")

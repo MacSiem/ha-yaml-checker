@@ -69,6 +69,29 @@ class SyntaxTests(unittest.TestCase):
             self.assertEqual(row["status"], "skipped")
 
 
+    def test_file_scan_counts_include_references_without_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "configuration.yaml").write_text(
+                "homeassistant:\n  packages: !include_dir_named PRIVATE-packages\n"
+                "automation: !include automations.yaml\nscript: !include scripts.yaml\n"
+                "sensor: !include_dir_merge_list sensors/\napi_key: !secret PRIVATE-CANARY\n")
+            (root / "automations.yaml").write_text("- id: one\n  action: !include_dir_list PRIVATE-actions\n")
+            (root / "scripts.yaml").write_text("broken: [\n  x: !include never-counted.yaml\n")
+            result = MODULE.scan_files(root)
+            files = {row["file"]: row for row in result["files"]}
+            self.assertEqual(files["configuration.yaml"]["includes"], 4)
+            self.assertEqual(files["automations.yaml"]["includes"], 1)
+            self.assertNotIn("includes", files["scripts.yaml"], "a failed parse has no reliable count")
+            self.assertEqual(result["not_covered"], {"include_references": 5})
+            self.assertEqual(result["scope"], "top_level_syntax_only")
+            self.assertNotIn("PRIVATE", repr(result))
+            self.assertNotIn("/", repr(result))
+
+    def test_paste_check_keeps_its_contract_without_include_counts(self) -> None:
+        self.assertEqual(MODULE.check_syntax("a: !include b.yaml\n"), {"schema": "ha-yaml-syntax-v1", "status": "valid"})
+        self.assertEqual(MODULE.check_syntax("a: !include b.yaml\nb: !includes c\nc: !include_dir_named d\n",
+                                             count_includes=True)["includes"], 2)
 
     def test_invalid_unicode_paste_is_redacted_and_not_an_internal_error(self) -> None:
         for invalid in ("\ud800", "\udfff"):
