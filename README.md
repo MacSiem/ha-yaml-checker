@@ -6,11 +6,12 @@ Inspect Home Assistant configuration from a Lovelace card — run HA's own
 config check, find possible broken references in readable automations,
 review system inventory, lint pasted YAML, and test Jinja2 templates.
 The integration adds an optional administrator panel, a real parser for
-pasted text, and on-demand top-level file syntax checks.
+pasted text, and on-demand YAML syntax checks of every file your
+configuration includes.
 
 [![Version](https://img.shields.io/github/v/release/MacSiem/ha-yaml-checker)](https://github.com/MacSiem/ha-yaml-checker/releases) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Current version: **5.4.0**. Requires Home Assistant 2025.2 or later. Version 5.4.0 adds small card sizes for dashboards (see [Card sizes](#card-sizes)), scan warning and file count sensors, and states what the file scan does not cover (see [What the file scan covers](#what-the-file-scan-covers)).
+Current version: **5.4.0**. Requires Home Assistant 2025.2 or later. Version 5.4.0 adds small card sizes for dashboards (see [Card sizes](#card-sizes)), scan warning and file count sensors, and a file scan that follows `!include` and packages from `configuration.yaml` and says exactly what it covers (see [What the file scan covers](#what-the-file-scan-covers)).
 
 ## How it works
 
@@ -34,11 +35,11 @@ tabs, layout and optional support link; they do not change your HA configuration
    system log (`system_log/list`, administrators only). It also lists
    the key YAML files (`configuration.yaml`, `automations.yaml`,
    `scripts.yaml`, etc.) by name. With the integration, administrators can
-   parse only these allowlisted top-level files on the HA server. Each file
-   gets `pass`, `fail`, or `skipped` with an error location but no content.
-   `secrets.yaml` is never read. Includes are not followed; this is syntax,
-   not a replacement for HA's aggregate Config Check. The result lists what
-   the scan does not cover, see [What the file scan covers](#what-the-file-scan-covers).
+   parse every file Home Assistant loads from `configuration.yaml` through
+   `!include` and packages, on the HA server. Each file gets `pass`, `fail`,
+   or `skipped` with an error location but no content. `secrets.yaml` is
+   never read. This is syntax, not a replacement for HA's aggregate Config
+   Check; see [What the file scan covers](#what-the-file-scan-covers).
 4. **Paste & Validate.** Client-side heuristic advice is shown separately
    from YAML syntax. Administrators can use the integration settings to allow other signed-in
    users to check pasted YAML. By default, only administrators can use the HA parser; the parser returns only status and an
@@ -173,13 +174,13 @@ Without `variant` the card is the full YAML Checker described above, exactly as 
 | `variant` | Sections grid | Shows |
 |---|---|---|
 | `button` | 6 × 1 (min 3 columns) | Icon, name and the number of YAML syntax errors; warnings, files and the scan time when there is room; a round **Check now** button for administrators |
-| `tile` | 6 × 1 (min 3 columns, up to 2 rows) | Icon, name, the number of errors, warnings, the number of checked files, `!include` references not checked and the time of the scan |
+| `tile` | 6 × 1 (min 3 columns, up to 2 rows) | Icon, name, the number of errors, warnings, how many files were checked and the time of the scan |
 | `compact` | 12 columns, height to fit (min 2 rows) | Name, the number of errors, a summary line and the **Check now** action |
 | `full` | 12 columns | The full YAML Checker |
 
-The value is the number of files with a YAML syntax error in the last file scan. Files the scan could not check (too large, unreadable, changing while read) are shown as separate warnings, for example `No errors · 1 warning · 6 files`, and are never added to the errors. The colour is red only for a syntax error, amber when a file could not be checked, green when every file was checked without errors, and neutral before the first scan. The number of `!include` references the scan did not open is information only. On very narrow cards (3 columns) the YAML Checker icon in the state colour and the number are shown; the full breakdown is always in the tooltip and the screen reader label.
+The value is the number of files with a YAML syntax error in the last file scan. Files or includes the scan could not check (too large, unreadable, a missing include target, a path outside the configuration folder) are shown as separate warnings, for example `No errors · 1 warning · 57 of 59 files`, and are never added to the errors. The file count says how much of the configuration was checked: `59 files` when every file of the include graph was checked, `57 of 59 files` when some were not (YAML files in the configuration folder that `configuration.yaml` does not include count as not checked). The colour is red only for a syntax error, amber for warnings, green only when the whole include graph was checked without errors or warnings, and neutral otherwise: before the first scan, when part of the configuration was not checked, and with a 5.3 integration, which checked top-level files only (`4 top-level files`). On very narrow cards (3 columns) the YAML Checker icon in the state colour and the number are shown; the full breakdown is always in the tooltip and the screen reader label.
 
-The small sizes read the integration's sensors, so every household member sees them without any administrator request. Without the integration they show **Not set up**; before the first scan **Not checked yet**. **Check now** appears only for administrators. It asks for confirmation, then calls `ha_yaml_checker.scan`, which only reads the allowlisted files (never `secrets.yaml`), and shows whether the scan worked.
+The small sizes read the integration's sensors, so every household member sees them without any administrator request. Without the integration they show **Not set up**; before the first scan **Not checked yet**. **Check now** appears only for administrators. It asks for confirmation, then calls `ha_yaml_checker.scan`, which only reads YAML files inside the configuration folder (never `secrets.yaml`), and shows whether the scan worked.
 
 A small button next to bubble or Mushroom buttons:
 
@@ -243,38 +244,47 @@ sidebar instead of a dashboard card.
 
 ## What the file scan covers
 
-The integration's file scan parses only the allowlisted top-level files
-`configuration.yaml`, `automations.yaml`, `scripts.yaml`, `scenes.yaml`,
-`groups.yaml`, `customize.yaml` and `ui-lovelace.yaml`, and reports their YAML
-syntax. It does not cover:
+The integration's file scan starts at `configuration.yaml` and follows the
+include graph the way Home Assistant loads it: `!include`,
+`!include_dir_named`, `!include_dir_list`, `!include_dir_merge_named` and
+`!include_dir_merge_list`, recursively inside included files, so packages are
+checked too. Folders are read like Home Assistant reads them (`*.yaml`,
+hidden names skipped). YAML-mode dashboards named in `configuration.yaml`
+(`lovelace: mode: yaml` and `dashboards: … filename:`) are followed as well.
+Each file gets a YAML syntax result with the file and line of an error.
 
-- files reached through `!include`, `!include_dir_*` and packages: the scan
-  counts these references in the files it parsed and reports the number (in
-  the Files tab, on the small card sizes, as the `includes_not_checked`
-  attribute of **Files scanned** and as `not_covered.include_references` in
-  the action response), but never opens the files they point to;
-- any other YAML file in the configuration folder;
-- `secrets.yaml`, which is never read;
-- whether Home Assistant accepts the configuration. Use the Config Check tab
-  for that: Home Assistant's own check also covers included files.
+- Only paths inside the configuration folder are read. `..` or an absolute
+  path that leaves it is rejected, and symbolic links are never followed;
+  such an include is reported as a warning at its file and line.
+- `secrets.yaml` is never opened, in any folder; `!secret` stays as written.
+- A missing include target, an unreadable or too large file (over 2 MB), an
+  include loop or more than 20 nested levels is a warning, not an error.
+- YAML files directly in the configuration folder that `configuration.yaml`
+  does not include (for example add-on configurations or old copies) are
+  listed and counted as not checked; they are never opened.
+- The summary says how much was checked: `59 files`, or `57 of 59 files` when
+  something was not covered. It is green only when the whole graph was
+  checked without errors or warnings.
+- Whether Home Assistant accepts the configuration (integration schemas,
+  entity IDs) is not part of the scan. Use the Config Check tab for that.
 
 ## Entities, services and automations
 
 The integration (not the standalone Dashboard card) exposes the read-only
-top-level file scan to automations. Entity IDs below are the defaults on an
+file scan to automations. Entity IDs below are the defaults on an
 English installation; check yours under **Settings → Devices & services →
 YAML Checker**.
 
 | Entity / action | What it reports |
 |---|---|
 | `sensor.yaml_checker_issues_found` | Files with a YAML syntax error in the latest scan (attributes `warnings` and `files_scanned` kept for automations written before 5.4); unknown until the first scan |
-| `sensor.yaml_checker_scan_warnings` | Files the latest scan could not check (too large, unreadable, changing); a missing optional file is not a warning |
-| `sensor.yaml_checker_files_scanned` | Diagnostic: files whose syntax was checked; attribute `includes_not_checked` is the number of `!include` references the scan did not open |
+| `sensor.yaml_checker_scan_warnings` | Files and includes the latest scan could not check (too large, unreadable, changing, a missing include target, a path outside the configuration folder, an include loop) |
+| `sensor.yaml_checker_files_scanned` | Diagnostic: files whose syntax was checked. Attributes: `files_not_covered` (files the scan knows of but did not check, root YAML outside the include graph included), `outside_include_graph` (root `*.yaml` files `configuration.yaml` does not include) and `includes_not_checked` (includes that could not be followed) |
 | `sensor.yaml_checker_last_checked` | Time of the latest scan |
 | `binary_sensor.yaml_checker_configuration_problem` | On when a syntax error was found; unknown when the scan was incomplete |
 | `button.yaml_checker_check` | Runs a scan through `ha_yaml_checker.scan` as the person who pressed it (administrators only) |
 | `ha_yaml_checker.scan` | Action (administrators and automations only) that runs a scan and can return a summary |
-| `ha_yaml_checker_scan_completed` | Event fired after every scan with `files_scanned`, `errors` and `warnings` counts only |
+| `ha_yaml_checker_scan_completed` | Event fired after every scan with `files_scanned`, `errors`, `warnings` and `files_not_covered` counts only |
 
 The error, warning and file counters have a measurement state class, so Home
 Assistant keeps long-term statistics for them. Entities created by 5.3 keep
@@ -286,13 +296,14 @@ All of them update after any scan: at startup, from the card's File Scanner, the
 button, the action or the optional daily scan (integration options → **Scan
 configuration files daily**, off by default, runs at 03:17 local time).
 
-The `ha_yaml_checker.scan` response contains `files_scanned`, `errors`,
-`warnings`, `truncated`, `not_covered.include_references` and up to
-`max_issues` (default 20, maximum 50) items with `file`, `line`, `column`,
-`severity` and a fixed `message`. It never
-contains file contents, paths outside the fixed file names, or secret values;
-`secrets.yaml` is never read. Warnings are files that could not be checked
-(for example too large or unreadable); a missing optional file is not a warning.
+The `ha_yaml_checker.scan` response contains `scope` (`include_graph`),
+`files_scanned`, `errors`, `warnings`, `files_not_covered`, `truncated`,
+`not_covered` (`include_references`, `files`, `outside_include_graph`) and up
+to `max_issues` (default 20, maximum 50) items with `file` (relative to the
+configuration folder), `line`, `column`, `severity` and a fixed `message`. An
+include that could not be followed is reported at the file and line of the
+`!include`. The response never contains file contents, absolute paths or
+secret values; `secrets.yaml` is never read.
 
 Scan nightly and notify when errors are found:
 
@@ -330,8 +341,8 @@ own HA instance.
 
 **Why does the File Scanner show every config file as "unknown" status?**
 The standalone Dashboard card has no file access, so statuses are unknown.
-The integration parses an allowlist of top-level files inside HA and reports
-only syntax status. It never reads `secrets.yaml` or follows includes; see
+The integration parses the files `configuration.yaml` includes inside HA and
+reports only syntax status. It never reads `secrets.yaml`; see
 [What the file scan covers](#what-the-file-scan-covers). Use Config Check for
 HA's aggregate configuration validation.
 
