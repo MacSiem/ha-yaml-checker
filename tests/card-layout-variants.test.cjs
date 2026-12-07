@@ -489,3 +489,13 @@ test('registration: one picker entry named as in hacs.json with documentation, n
   assert.equal(window.customCards.filter(card => card.type === 'ha-yaml-checker').length, 1);
   assert.ok(window.customElements.get('ha-yaml-checker-editor'));
 });
+
+test('the version is the same in the banner, badge, manifest and const', () => {
+  const manifest = JSON.parse(readFileSync(resolve(ROOT, 'custom_components/ha_yaml_checker/manifest.json'), 'utf8'));
+  const constants = readFileSync(resolve(ROOT, 'custom_components/ha_yaml_checker/const.py'), 'utf8');
+  const version = manifest.version.replace(/\./g, '\\.');
+  assert.match(source.split('\n')[0], new RegExp(`ha-yaml-checker v${version} `));
+  assert.match(source, new RegExp(`<span class="version-badge">v${version}</span>`));
+  assert.match(constants, new RegExp(`^VERSION = "${version}"$`, 'm'));
+  assert.equal(manifest.version, '5.4.0');
+});

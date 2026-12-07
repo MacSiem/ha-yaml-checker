@@ -1,3 +1,16 @@
+## 5.4.0 (Unreleased)
+
+- Add three small card sizes for dashboards: `variant: button`, `tile` and `compact`. They show the YAML syntax errors from the last file scan, with files that could not be checked as separate warnings, the number of checked files and the time of the scan. They fit next to bubble or Mushroom buttons, and a tap opens the full YAML Checker in a dialog. Without `variant` the card looks and behaves exactly as before.
+- Errors and warnings are never added together. The colour is red only for a YAML syntax error, amber when a file could not be checked, and neutral before the first scan. On very narrow cards the YAML Checker icon in the state colour sits next to the number.
+- Household members see the small sizes from the integration's sensors, without any administrator request. Administrators get a **Check now** button that asks for confirmation, runs the read-only file scan through `ha_yaml_checker.scan` and reports whether it worked.
+- The visual card editor now covers every option: card size, style, icon, name, tap, hold and double tap actions, visible tabs, first tab, the quick action, the header, help and support link and the earlier Config-check-only mode. Clearing the size returns the card to its previous layout without losing other settings.
+- The file scan now says what it does not cover. The Files tab lists it: files reached through `!include` and packages (with their number), other YAML files and `secrets.yaml`. The small sizes show the number of `!include` references that were not checked, and the `ha_yaml_checker.scan` response carries it under `not_covered`.
+- The log tally in the Files tab now reads Home Assistant's system log entries instead of downloading the whole log file and counting the words "ERROR" and "WARNING". A request that was never used is gone.
+- Add **Scan warnings** and diagnostic **Files scanned** sensors with long-term statistics; **Issues found** keeps its attributes for existing automations, and every entity has its own icon.
+- The **Check** button now runs the scan through the `ha_yaml_checker.scan` action as the person who pressed it, so only administrators can use it.
+- Download diagnostics for the integration: version, options and scan counts, without file names, paths or YAML content.
+- The browser caches the card and picks up a new version right after an update. Loading the script twice no longer adds a second card picker entry, and the entry links to the documentation.
+
 ## 5.3.0 (2026-12-05)
 
 - Add file scan status entities and repairs, with explicit incomplete and unreadable results.
