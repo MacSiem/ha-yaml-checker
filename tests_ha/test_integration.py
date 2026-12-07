@@ -138,18 +138,22 @@ async def test_pending_file_scan_respects_authority_boundary(
         hass_admin_user.invalidate_cache()
 
 
-async def test_yaml_module_unload_preserves_foreign_module_and_reload(hass, monkeypatch):
-    monkeypatch.setattr(yaml_frontend, "_lovelace_mode", lambda _hass: "yaml")
+async def test_yaml_module_unload_preserves_foreign_module_and_reload(hass):
+    assert await async_setup_component(hass, "lovelace", {"lovelace": {"resource_mode": "yaml", "resources": []}})
     entry = await _setup(hass)
     owned = await yaml_frontend.versioned_card_url(hass)
     frontend.add_extra_js_url(hass, "/local/synthetic-foreign-module.js")
-    assert owned in hass.data[frontend.DATA_EXTRA_MODULE_URL].urls
+
+    def ours():
+        return [url for url in hass.data[frontend.DATA_EXTRA_MODULE_URL].urls if url.startswith(owned)]
+
+    assert len(ours()) == 1
     assert await hass.config_entries.async_unload(entry.entry_id)
-    assert owned not in hass.data[frontend.DATA_EXTRA_MODULE_URL].urls
+    assert ours() == []
     assert "/local/synthetic-foreign-module.js" in hass.data[frontend.DATA_EXTRA_MODULE_URL].urls
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert owned in hass.data[frontend.DATA_EXTRA_MODULE_URL].urls
+    assert len(ours()) == 1
 
 
 async def test_scan_entities_and_repairs_follow_real_results(hass, monkeypatch):

@@ -53,21 +53,6 @@
     "yaml_syntax_error": {
       "title": "YAML syntax error",
       "description": "The file scan found a syntax error. Open YAML Checker to inspect the result and correct the affected file, then scan again."
-    },
-    "legacy_card_resource": {
-      "title": "Switch the YAML Checker resource",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Switch the YAML Checker resource",
-            "description": "Your dashboards still load the YAML Checker card from the HACS Dashboard download: {resources}. Select Submit to point that resource at the card served by the integration. The resource keeps its place and only its address changes, so your cards keep working and keep their settings. Then remove the YAML Checker Dashboard entry in HACS: it now only deletes its own files. Refresh the browser afterwards. A copy at another path, or resources managed in YAML, must be changed by hand as described in the README."
-          }
-        },
-        "error": {
-          "legacy_resource_remains": "A YAML Checker copy at a path this repair does not change is still listed in Settings → Dashboards → Resources. Remove that entry or point it at /ha_yaml_checker/ha-yaml-checker.js, then try again.",
-          "resources_unavailable": "Resources are unavailable or managed in YAML. Change the YAML Checker resource by hand as described in the README."
-        }
-      }
     }
   },
   "services": {

@@ -18,22 +18,38 @@ from .coordinator import ScanCoordinator
 from .const import CONF_DAILY_SCAN, CONF_SHOW_PANEL, DAILY_SCAN_TIME, DEFAULT_DAILY_SCAN, DEFAULT_SHOW_PANEL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
-ISSUE_LEGACY_RESOURCE = "legacy_card_resource"
+# Repair of 5.4.1. The card source is now settled automatically, so it is
+# removed on start-up after an update instead of staying in Repairs.
+_RETIRED_ISSUES = ("legacy_card_resource",)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 DATA_WS = f"{DOMAIN}_ws_registered"
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.BUTTON]
 
 
 @dataclass(slots=True)
 class RuntimeData:
     coordinator: ScanCoordinator | None = None
-    panel_registered: bool = False
-    card_registration: str | None = None
+    frontend_receipt: dict | None = None
+
+    @property
+    def card_registration(self) -> str | None:
+        return (self.frontend_receipt or {}).get("result")
+
+    @property
+    def panel_registered(self) -> bool:
+        return bool((self.frontend_receipt or {}).get("panel"))
 
 
 type YAMLCheckerConfigEntry = ConfigEntry[RuntimeData]
 
 
+def _delete_retired_issues(hass: HomeAssistant) -> None:
+    for issue_id in _RETIRED_ISSUES:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    _delete_retired_issues(hass)
     services.async_setup_services(hass)
     return True
 
@@ -45,20 +61,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) 
     if not hass.data.get(DATA_WS):
         websocket_api.async_register(hass)
         hass.data[DATA_WS] = True
-    await frontend.async_register_static(hass)
-    runtime.card_registration = await frontend.async_register_card(hass)
-    if runtime.card_registration == "migration_required":
-        # A HACS Dashboard (or other) copy of the card is still a resource; the
-        # repair switches it to the integration's copy without a gap.
-        ir.async_create_issue(
-            hass, DOMAIN, ISSUE_LEGACY_RESOURCE, is_fixable=True,
-            severity=ir.IssueSeverity.WARNING, translation_key=ISSUE_LEGACY_RESOURCE,
-        )
-    elif runtime.card_registration != "extra_js_url":
-        ir.async_delete_issue(hass, DOMAIN, ISSUE_LEGACY_RESOURCE)
-    if entry.options.get(CONF_SHOW_PANEL, DEFAULT_SHOW_PANEL):
-        runtime.panel_registered = await frontend.async_register_panel(hass)
-    await hass.config_entries.async_forward_entry_setups(entry, [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.BUTTON])
+    runtime.frontend_receipt = await frontend.async_register(
+        hass, entry.options.get(CONF_SHOW_PANEL, DEFAULT_SHOW_PANEL))
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        await frontend.async_unregister(hass, runtime.frontend_receipt)
+        raise
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     if entry.options.get(CONF_DAILY_SCAN, DEFAULT_DAILY_SCAN):
         coordinator = runtime.coordinator
@@ -77,24 +86,28 @@ async def _async_options_updated(hass: HomeAssistant, entry: YAMLCheckerConfigEn
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) -> bool:
-    if not await hass.config_entries.async_unload_platforms(entry, [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.BUTTON]):
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     entry.runtime_data.coordinator.stop()
-    if entry.runtime_data.card_registration == "extra_js_url":
-        frontend.async_unregister_extra_js(hass)
-    if entry.runtime_data.panel_registered:
-        frontend.async_unregister_panel(hass)
-        entry.runtime_data.panel_registered = False
+    await frontend.async_unregister(hass, entry.runtime_data.frontend_receipt)
+    entry.runtime_data.frontend_receipt = None
+    if entry.disabled_by is not None:
+        # Disabled: hand the card back to the Dashboard download (if any), as on removal.
+        await _async_hand_back_card(hass)
     return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) -> None:
     from .coordinator import ISSUE_ID
     ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
-    ir.async_delete_issue(hass, DOMAIN, ISSUE_LEGACY_RESOURCE)
+    _delete_retired_issues(hass)
+    await _async_hand_back_card(hass)
+
+
+async def _async_hand_back_card(hass: HomeAssistant) -> None:
     try:
-        # Its static path is gone after the next restart, so a resource on it
-        # (for example the one the repair switched) would only show an error.
-        await frontend.async_unregister_card(hass)
+        # With the Dashboard download on disk its resource takes over in place;
+        # otherwise the integration's resource goes, since its path is gone after a restart.
+        await frontend.async_remove_card_resources(hass)
     except Exception:  # noqa: BLE001 - removal must not fail on a resource error
-        _LOGGER.warning("YAML Checker resource could not be removed with the integration", exc_info=True)
+        _LOGGER.warning("YAML Checker resource could not be handed back", exc_info=True)

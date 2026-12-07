@@ -53,21 +53,6 @@
     "yaml_syntax_error": {
       "title": "Błąd składni YAML",
       "description": "Skan plików wykrył błąd składni. Otwórz YAML Checker, sprawdź wynik, popraw plik i uruchom skan ponownie."
-    },
-    "legacy_card_resource": {
-      "title": "Przełącz zasób YAML Checker",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Przełącz zasób YAML Checker",
-            "description": "Dashboardy wciąż ładują kartę YAML Checker z pobrania HACS Dashboard: {resources}. Wybierz Zatwierdź, aby ten zasób wskazywał kartę udostępnianą przez integrację. Zasób zostaje na swoim miejscu i zmienia się tylko jego adres, więc karty działają dalej i zachowują ustawienia. Potem usuń wpis YAML Checker (Dashboard) w HACS: usunie już tylko własne pliki. Na koniec odśwież przeglądarkę. Kopię pod inną ścieżką albo zasoby w YAML zmień ręcznie wg README."
-          }
-        },
-        "error": {
-          "legacy_resource_remains": "W Ustawienia → Dashboardy → Zasoby nadal jest kopia YAML Checker pod ścieżką, której ta naprawa nie zmienia. Usuń ten wpis albo ustaw w nim /ha_yaml_checker/ha-yaml-checker.js i spróbuj ponownie.",
-          "resources_unavailable": "Zasoby są niedostępne albo zarządzane w YAML. Zmień zasób YAML Checker ręcznie wg README."
-        }
-      }
     }
   },
   "services": {
