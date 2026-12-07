@@ -1,10 +1,10 @@
 'use strict';
-// 5.4.1: migration from the HACS Dashboard (card-only) install with no gap.
-// Administrators see a card-only notice without the integration, and a
-// double-load notice only while a second copy of the card loads next to the
-// integration's own. Household members never see either. The full card shows
-// the last file scan from the integration's entities; a narrow sidebar panel
-// gets Home Assistant's toolbar; card layout 1.0.3 is inlined once.
+// 5.4.2: nothing to migrate. The Dashboard (card-only) install is a complete
+// installation and the integration settles the card source by itself, so the
+// card shows no migration, card-only or double-load notice to anyone, links to
+// no README steps and writes no notice keys. The full card shows the last file
+// scan from the integration's entities; a narrow sidebar panel gets Home
+// Assistant's toolbar; card layout 1.0.3 is inlined once.
 // Synthetic hass only; no live HA.
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
@@ -72,89 +72,44 @@ function shell({ foreign = null, beforeLoad } = {}) {
   return { dom, window, mount, hassFor, calls };
 }
 
-const notice = card => card.shadowRoot.querySelector('.migration-notice');
+const NOTICE_TEXT = /migrat|HACS installed only|HACS zainstalował tylko|Switch the YAML Checker resource|Przełącz zasób|also loads from|ładuje się też z|README/i;
 
-for (const language of ['en', 'pl']) {
-  const pl = language === 'pl';
-
-  test(`${language}: with the integration and no second copy an administrator sees no migration notice`, () => {
-    const { dom, mount, hassFor } = shell();
+test('the card shows no installation notice in any state, language or role', () => {
+  const copies = [null, '/hacsfiles/ha-yaml-checker/ha-yaml-checker.js?hacstag=1',
+    '/local/community/ha-yaml-checker/ha-yaml-checker.js', '/local/my-cards/ha-yaml-checker.js'];
+  for (const language of ['en', 'pl']) for (const foreign of copies) {
+    const { dom, window, mount, hassFor, calls } = shell({ foreign });
     try {
-      const card = mount(hassFor({ language }));
-      assert.equal(notice(card), null);
-      assert.equal(card.shadowRoot.querySelector('[data-migration-notice]'), null, 'the 5.4.0 HACS move notice is gone');
-    } finally { dom.window.close(); }
-  });
-
-  for (const foreign of ['/hacsfiles/ha-yaml-checker/ha-yaml-checker.js?hacstag=1', '/local/community/ha-yaml-checker/ha-yaml-checker.js', '/local/my-cards/ha-yaml-checker.js']) {
-    test(`${language}: double-load notice names ${foreign.split('?')[0]} and points to the repair`, () => {
-      const { dom, window, mount, hassFor } = shell({ foreign });
-      try {
-        const card = mount(hassFor({ language }));
-        const box = notice(card);
-        assert.equal(box.dataset.notice, 'double-load');
-        assert.equal(box.getAttribute('role'), 'status');
-        assert.equal(box.querySelector('code').textContent, foreign.split('?')[0]);
-        const link = box.querySelector('a.migration-link');
-        assert.equal(link.getAttribute('href'), '/config/repairs');
-        assert.equal(link.hasAttribute('target'), false, 'Repairs opens in Home Assistant');
-        assert.equal(text(box), pl
-          ? `Karta YAML Checker ładuje się też z ${foreign.split('?')[0]}. Otwórz Ustawienia → Naprawy i wybierz „Przełącz zasób YAML Checker” – karty działają dalej. Potem usuń wpis Dashboard w HACS.×`
-          : `The YAML Checker card also loads from ${foreign.split('?')[0]}. Open Settings → Repairs and select “Switch the YAML Checker resource” – your cards keep working. Then remove the Dashboard entry in HACS.×`);
-        const close = box.querySelector('.migration-dismiss');
-        assert.equal(close.getAttribute('aria-label'), pl ? 'Ukryj informację o migracji' : 'Dismiss migration notice');
-        close.click();
-        assert.equal(notice(card), null);
-        assert.equal(window.localStorage.getItem('ha-yaml-checker-migration-notice-v1-dismissed'), '1');
-        assert.equal(window.localStorage.getItem('ha-yaml-checker-card-only-notice-v1-dismissed'), null);
-        assert.equal(notice(mount(hassFor({ language }))), null, 'stays closed on a new card');
-      } finally { dom.window.close(); }
-    });
-  }
-
-  test(`${language}: card-only notice links the README steps and closes separately`, () => {
-    const { dom, window, mount, hassFor, calls } = shell({ foreign: '/hacsfiles/ha-yaml-checker/ha-yaml-checker.js' });
-    try {
+      for (const components of [CARD_ONLY, WITH_INTEGRATION, undefined]) {
+        for (const user of [ADMIN, MEMBER, { ...ADMIN, is_active: false }]) {
+          const label = `${language} ${foreign} ${components ? components.join('+') : 'unknown'} admin=${user.is_admin}`;
+          for (const config of [{}, { variant: 'compact' }, { variant: 'tile' }, { variant: 'button' }]) {
+            const root = mount(hassFor({ language, user, components }), config).shadowRoot;
+            assert.equal(root.querySelector('.migration-notice, .migration-dismiss, a.migration-link, [data-notice], [data-migration-notice]'), null, label);
+            assert.doesNotMatch(root.textContent, NOTICE_TEXT, label);
+            assert.doesNotMatch(root.innerHTML, /github\.com\/MacSiem\/ha-yaml-checker#|\/config\/repairs/, label);
+          }
+        }
+      }
+      assert.deepEqual(Object.keys(window.localStorage).filter(key => key.includes('notice')), []);
+      // Without the integration nothing calls it and nothing claims an error.
       const card = mount(hassFor({ language, components: CARD_ONLY }));
-      const box = notice(card);
-      assert.equal(box.dataset.notice, 'card-only');
-      const link = box.querySelector('a.migration-link');
-      assert.equal(link.getAttribute('href'), pl
-        ? 'https://github.com/MacSiem/ha-yaml-checker#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy'
-        : 'https://github.com/MacSiem/ha-yaml-checker#migrating-from-the-dashboard-card-only-install--no-downtime');
-      assert.equal(link.getAttribute('target'), '_blank');
-      assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
-      assert.equal(text(box), pl
-        ? 'Integracja YAML Checker nie jest zainstalowana – HACS zainstalował tylko kartę. Karta działa dalej; kroki są w README: „Migracja z instalacji Dashboard bez przerwy”.×'
-        : 'The YAML Checker integration is not installed – HACS installed only the card. The card keeps working; see “Migrating from the Dashboard install with no downtime” in the README.×');
-      // Without the integration nothing claims an error: no error box, no last scan, no integration call.
       assert.equal(card.shadowRoot.querySelector('.error-box'), null);
       assert.equal(card.shadowRoot.querySelector('[data-yc-last-scan]'), null);
       assert.deepEqual(calls.filter(type => type.startsWith('ha_yaml_checker/')), []);
-      box.querySelector('.migration-dismiss').click();
-      assert.equal(window.localStorage.getItem('ha-yaml-checker-card-only-notice-v1-dismissed'), '1');
-      assert.equal(window.localStorage.getItem('ha-yaml-checker-migration-notice-v1-dismissed'), null);
-      assert.equal(notice(mount(hassFor({ language, components: CARD_ONLY }))), null);
-      // The double-load notice has its own key: installing the integration shows it.
-      assert.equal(notice(mount(hassFor({ language }))).dataset.notice, 'double-load');
     } finally { dom.window.close(); }
-  });
+  }
+});
 
-  test(`${language}: household members and inactive administrators see no notice`, () => {
-    const { dom, mount, hassFor } = shell({ foreign: '/hacsfiles/ha-yaml-checker/ha-yaml-checker.js' });
-    try {
-      for (const components of [CARD_ONLY, WITH_INTEGRATION]) {
-        for (const user of [MEMBER, { ...ADMIN, is_active: false }, null]) {
-          assert.equal(notice(mount(hassFor({ language, user, components }))), null);
-        }
-      }
-      // A notice disappears when the same card gets a household member's hass.
-      const card = mount(hassFor({ language }));
-      assert.ok(notice(card));
-      card.hass = hassFor({ language, user: MEMBER });
-      assert.equal(notice(card), null);
-    } finally { dom.window.close(); }
+for (const source of SOURCES) {
+  test(`${source}: no migration notice code is left`, () => {
+    const code = read(source);
+    assert.doesNotMatch(code, /ycMigrationNotice|ycForeignCardCopy|migration-notice-v1-dismissed|card-only-notice-v1-dismissed|#migrating-from-the-dashboard|#migracja-z-instalacji-dashboard/);
   });
+}
+
+for (const language of ['en', 'pl']) {
+  const pl = language === 'pl';
 
   test(`${language}: the full card shows the last file scan from the integration's entities`, () => {
     const { dom, mount, hassFor, calls } = shell();

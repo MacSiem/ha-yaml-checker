@@ -142,17 +142,46 @@ function card() {
   return { instance, dom };
 }
 
-test('failed native config check never becomes PASS through a service acknowledgement', async () => {
+// D5 parity with the last card-only release (4.1.13): without the REST
+// endpoint the card falls back to the core action homeassistant.check_config.
+// That action returns only after validating and fails with "the configuration
+// is not valid" otherwise, so its result is a real outcome; any other failure
+// stays unknown and never becomes PASS.
+test('config check falls back to the core check_config action with real outcomes only', async () => {
+  const cases = [
+    [async () => {}, true, []],
+    [async () => { throw new Error('The system cannot check_config because the configuration is not valid: Invalid config for [light]: bad\nIntegration error: foo'); }, false,
+      ['Invalid config for [light]: bad', 'Integration error: foo']],
+    [async () => { throw new Error('Unauthorized'); }, null, []],
+    [async () => { throw { code: 'not_found', message: 'Service homeassistant.check_config not found' }; }, null, []],
+  ];
+  for (const [callService, ok, errors] of cases) {
+    const { instance, dom } = card();
+    const calls = [];
+    instance._hass = {
+      user: { is_admin: true },
+      callApi: async () => { throw new Error('unavailable'); },
+      callService: async (...args) => { calls.push(args); return callService(); },
+    };
+    await instance._runConfigCheck();
+    assert.equal(JSON.stringify(calls), JSON.stringify([['homeassistant', 'check_config', {}]]));
+    assert.equal(instance._checkResult.ok, ok);
+    assert.equal(JSON.stringify(instance._checkResult.errors.map(row => row.message)), JSON.stringify(errors));
+    assert.equal(instance._checkResult.apiError === true, ok === null);
+    dom.window.close();
+  }
+});
+
+test('the REST validator stays first and the action is not called when it answers', async () => {
   const { instance, dom } = card();
   let serviceCalls = 0;
   instance._hass = {
     user: { is_admin: true },
-    callApi: async () => { throw new Error('unavailable'); },
+    callApi: async () => ({ result: 'valid', errors: null, warnings: null }),
     callService: async () => { serviceCalls++; },
   };
   await instance._runConfigCheck();
-  assert.equal(instance._checkResult.ok, null);
-  assert.equal(instance._checkResult.apiError, true);
+  assert.equal(instance._checkResult.ok, true);
   assert.equal(serviceCalls, 0);
   dom.window.close();
 });

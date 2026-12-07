@@ -2164,77 +2164,6 @@ const YC_TAB_ROWS_CSS = `
 }
 /* end 5.4.1 tab rows */`;
 
-// ===== Migration notices (5.4.1) =====
-// For active administrators only; household members never see either notice.
-// Without the integration (hass.config.components lacks ha_yaml_checker) the
-// card-only notice points to the README steps. With it, the double-load notice
-// shows only while a copy of the card still loads from outside the
-// integration: a Dashboard (HACS plugin) resource under /hacsfiles or
-// /local/community, a manual /local copy, or a wrapper module that loads one.
-// The integration serves its own copy at /ha_yaml_checker/ha-yaml-checker.js.
-// Loaded scripts and the browser's resource timing entries are read; no
-// request is made. 5.4.0 showed a HACS move notice to every administrator and
-// could not be closed (no key), so both keys start at v1.
-const YC_MIGRATION_KEY = 'ha-yaml-checker-migration-notice-v1-dismissed';
-const YC_CARD_ONLY_KEY = 'ha-yaml-checker-card-only-notice-v1-dismissed';
-const YC_CARD_FILE = 'ha-yaml-checker.js';
-const YC_OWN_CARD_PATH = '/ha_yaml_checker/' + YC_CARD_FILE;
-const YC_README_MIGRATE_EN = 'https://github.com/MacSiem/ha-yaml-checker#migrating-from-the-dashboard-card-only-install--no-downtime';
-const YC_README_MIGRATE_PL = 'https://github.com/MacSiem/ha-yaml-checker#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy';
-function ycNoticeDismissed(key) { try { return localStorage.getItem(key) === '1'; } catch (_) { return false; } }
-// Returns the path of the first copy loaded from outside the integration, or ''.
-function ycForeignCardCopy(doc) {
-  const urls = [];
-  try { for (const script of doc.querySelectorAll('script[src]')) urls.push(script.src); } catch (_) {}
-  try { for (const entry of doc.defaultView.performance.getEntriesByType('resource')) urls.push(entry.name); } catch (_) {}
-  for (const url of urls) {
-    let path = '';
-    try { path = decodeURIComponent(new URL(url, doc.baseURI).pathname); } catch (_) { continue; }
-    if (path.split('/').pop() === YC_CARD_FILE && path !== YC_OWN_CARD_PATH) return path;
-  }
-  return '';
-}
-function ycNoticeBox(kind, text, label) {
-  // The close button sits in the top corner; the text keeps clear of it.
-  return `<div class="migration-notice" data-notice="${kind}" role="status" style="position:relative;padding:12px 16px;padding-inline-end:52px;margin:0 0 12px;border-radius:8px;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222);font-size:13px;line-height:1.5">${text}<button type="button" class="migration-dismiss" data-notice="${kind}" aria-label="${label}" style="position:absolute;top:2px;inset-inline-end:2px;min-width:44px;min-height:44px;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;font:inherit;font-size:20px;line-height:1;cursor:pointer">×</button></div>`;
-}
-// A link inside running text: inline, exempt from the 44 px control size so the lines keep their spacing.
-function ycNoticeLink(href, text, external) {
-  return `<a class="migration-link" href="${href}"${external ? ' target="_blank" rel="noopener noreferrer"' : ''} style="display:inline;min-height:0 !important;min-width:0 !important;color:var(--primary-color,#03a9f4)">${text}</a>`;
-}
-function ycMigrationNotice(card) {
-  const hass = card._hass;
-  if (hass?.user?.is_admin !== true || hass.user.is_active === false) return '';
-  const pl = card._lang === 'pl';
-  const components = hass.config?.components;
-  if (Array.isArray(components) && !components.includes(YC_DOMAIN)) {
-    if (card._cardOnlyDismissed || ycNoticeDismissed(YC_CARD_ONLY_KEY)) return '';
-    const link = ycNoticeLink(pl ? YC_README_MIGRATE_PL : YC_README_MIGRATE_EN, pl ? 'Migracja z instalacji Dashboard bez przerwy' : 'Migrating from the Dashboard install with no downtime', true);
-    const text = pl
-      ? `Integracja YAML Checker nie jest zainstalowana – HACS zainstalował tylko kartę. Karta działa dalej; kroki są w README: „${link}”.`
-      : `The YAML Checker integration is not installed – HACS installed only the card. The card keeps working; see “${link}” in the README.`;
-    return ycNoticeBox('card-only', text, pl ? 'Ukryj informację o instalacji' : 'Dismiss installation notice');
-  }
-  // Only with the integration installed: it serves the card itself, so a second copy is the one to switch.
-  if (!Array.isArray(components) || card._migrationDismissed || ycNoticeDismissed(YC_MIGRATION_KEY)) return '';
-  const path = ycForeignCardCopy(card.ownerDocument || document);
-  if (!path) return '';
-  const code = `<code style="overflow-wrap:anywhere">${_esc(path)}</code>`;
-  const repairs = ycNoticeLink('/config/repairs', pl ? 'Ustawienia → Naprawy' : 'Settings → Repairs', false);
-  const text = pl
-    ? `Karta YAML Checker ładuje się też z ${code}. Otwórz ${repairs} i wybierz „Przełącz zasób YAML Checker” – karty działają dalej. Potem usuń wpis Dashboard w HACS.`
-    : `The YAML Checker card also loads from ${code}. Open ${repairs} and select “Switch the YAML Checker resource” – your cards keep working. Then remove the Dashboard entry in HACS.`;
-  return ycNoticeBox('double-load', text, pl ? 'Ukryj informację o migracji' : 'Dismiss migration notice');
-}
-function ycBindMigrationNotice(card) {
-  card.shadowRoot.querySelector('.migration-dismiss')?.addEventListener('click', event => {
-    const cardOnly = event.currentTarget.dataset.notice === 'card-only';
-    if (cardOnly) card._cardOnlyDismissed = true; else card._migrationDismissed = true;
-    try { localStorage.setItem(cardOnly ? YC_CARD_ONLY_KEY : YC_MIGRATION_KEY, '1'); } catch (_) {}
-    card.shadowRoot.querySelector('.migration-notice')?.remove();
-  });
-}
-
 // ===== Last file scan (5.4.1) =====
 // The full card shows the integration's last scan result (the same summary as
 // the small sizes: "No errors · 54 files · checked 03:17") before a new scan
@@ -3113,11 +3042,33 @@ class HAYamlChecker extends HTMLElement {
       };
     } catch (e) {
       if (!context.current()) return;
-      this._checkResult = {
+      // Without the REST endpoint the card still runs Home Assistant's own
+      // validation, as 4.x did: the core action homeassistant.check_config
+      // returns only after checking and fails when the configuration is
+      // invalid. Any other failure leaves the result unknown.
+      const ts = () => new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+      let service = null;
+      try {
+        await hass.callService('homeassistant', 'check_config', {});
+        service = { result: 'valid', errors: null };
+      } catch (serviceError) {
+        const message = this._errorMessage(serviceError);
+        const invalid = message.match(/configuration is not valid:\s*([\s\S]*)$/i);
+        if (invalid) service = { result: 'invalid', errors: invalid[1].trim() || message };
+      }
+      if (!context.current()) return;
+      this._checkResult = service ? {
+        ok: service.result === 'valid',
+        errors: service.errors ? service.errors.split('\n').filter(line => line.trim()).map(message => ({ message })) : [],
+        warnings: [],
+        raw: service,
+        viaService: true,
+        ts: ts(),
+      } : {
         ok: null,
         errors: [],
         warnings: [],
-        ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
+        ts: ts(),
         note: this._lang === 'pl' ? 'Nie udało się uruchomić natywnej walidacji HA; wynik nieznany.' : 'Home Assistant validation could not run; result unknown.',
         apiError: true,
       };
@@ -3881,7 +3832,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           <button type="button" id="btn-export-report" ${this._legacyCompactView() ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:break-word">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
           <button type="button" id="btn-guide" class="btn btn-secondary" ${this._legacyCompactView() || !this._guideVisible() ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>
-        ${ycMigrationNotice(this)}${ycLastScanLine(this._hass, this._lang)}
+        ${ycLastScanLine(this._hass, this._lang)}
         <div class="tabs ${this._legacyCompactView() ? 'compact-hidden' : ''}" id="tabs" role="tablist">
           ${['config-check','entity-validator','file-scanner','paste-validate','template-tester'].filter(t => this._visibleTabs().includes(t)).map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{
@@ -3946,7 +3897,9 @@ ${_RESPONSIVE_CONTROL_CSS}
       : (this._lang === 'pl' ? 'Wynik walidacji HA nieznany' : 'Home Assistant validation result unknown');
     const note = r.apiError
       ? (this._lang === 'pl' ? 'Nie udało się uruchomić natywnej walidacji HA; wynik nieznany.' : 'Home Assistant validation could not run; result unknown.')
-      : r.note;
+      : r.viaService
+        ? (this._lang === 'pl' ? 'Sprawdzono akcją homeassistant.check_config (bez ostrzeżeń)' : 'Checked with the homeassistant.check_config action (no warnings)')
+        : r.note;
     return `
       <div class="result-header ${cls}">
         <span class="result-icon">${icon}</span>
@@ -4393,7 +4346,6 @@ ${_RESPONSIVE_CONTROL_CSS}
     this.shadowRoot.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => this._updateTab(btn.dataset.tab));
     });
-    ycBindMigrationNotice(this);
     this._attachEventListeners();
   }
 

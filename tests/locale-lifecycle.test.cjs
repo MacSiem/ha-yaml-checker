@@ -107,20 +107,20 @@ test('retained own paste diagnostics follow the locale without repeating backend
 test('retained own unavailable-config note follows ordinary locale changes without a new API request', async () => {
   const { card, dom, hass } = fixture('en');
   let requests = 0;
-  const current = { ...hass, callApi: async () => { requests++; throw Error('Synthetic unavailable'); } };
+  const current = { ...hass, callApi: async () => { requests++; throw Error('Synthetic unavailable'); }, callService: async () => { requests++; throw Error('Synthetic unavailable'); } };
   try {
     card.hass = current; tab(card, 'config-check');
     card.shadowRoot.getElementById('btn-check').click();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(requests, 1); assert.equal(card._checkResult.apiError, true);
+    assert.equal(requests, 2); assert.equal(card._checkResult.apiError, true);
     assert.match(card.shadowRoot.getElementById('tab-content').textContent, /could not run; result unknown/);
     card.hass = { ...current, language: 'pl' };
     assert.match(card.shadowRoot.getElementById('tab-content').textContent, /Nie udało się uruchomić natywnej walidacji HA/);
     assert.doesNotMatch(card.shadowRoot.getElementById('tab-content').textContent, /could not run; result unknown/);
-    assert.equal(card._checkResult.ok, null); assert.equal(requests, 1);
+    assert.equal(card._checkResult.ok, null); assert.equal(requests, 2);
     card.hass = current;
     assert.match(card.shadowRoot.getElementById('tab-content').textContent, /could not run; result unknown/);
-    assert.equal(requests, 1);
+    assert.equal(requests, 2);
   } finally { dom.window.close(); }
 });
 
