@@ -1,4 +1,4 @@
-/* HA Tools split — ha-yaml-checker v5.4.0 — single-tool standalone repo */
+/* HA Tools split — ha-yaml-checker v5.4.1 — single-tool standalone repo */
 (function() {
 'use strict';
 
@@ -1475,7 +1475,7 @@ function ycDecorateSmall(host, summary, name) {
 }
 
 /**
- * HA YAML Checker v5.4.0
+ * HA YAML Checker v5.4.1
  * Advanced YAML validator for Home Assistant configuration files.
  * Part of HA Tools Panel - Debug category
  * Author: Jeff (AI) for MacSiem
@@ -3877,7 +3877,7 @@ ${_RESPONSIVE_CONTROL_CSS}
         <div class="card-header" style="flex-wrap:wrap">
           <span class="card-title-icon">🔍</span>
           <h2>${this._esc(this._config.title || "YAML Checker")}</h2>
-          <span class="version-badge">v5.4.0</span>
+          <span class="version-badge">v5.4.1</span>
           <button type="button" id="btn-export-report" ${this._legacyCompactView() ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:break-word">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
           <button type="button" id="btn-guide" class="btn btn-secondary" ${this._legacyCompactView() || !this._guideVisible() ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>

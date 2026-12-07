@@ -1,3 +1,14 @@
+## 5.4.1 (2026-12-07)
+
+- Moving from the Dashboard (card-only) install to the integration now works with no downtime. When the old HACS resource is still listed, the integration leaves it in place and opens the **Switch the YAML Checker resource** repair: after you submit it, the same resource entry points to the integration's copy, so dashboards never lose the card, and removing the Dashboard entry in HACS afterwards deletes only its own files. The README has the five steps and a HACS-only variant with a short break.
+- The repair changes only a resource at `/hacsfiles/ha-yaml-checker/ha-yaml-checker.js` or `/local/community/ha-yaml-checker/ha-yaml-checker.js`; next to the integration's own resource such a duplicate is removed. Copies at other paths and YAML-managed resources are left to you, and the repair says so.
+- The integration's own resource gets the current version on every start, and removing the integration removes every resource on its own path.
+- The HACS move notice no longer shows to every administrator. Administrators see it only while the migration is not finished: without the integration a card-only notice links to the README steps; with the integration and a second copy of the card still loading, it names that copy and points to Settings → Repairs. Each notice can be closed. Household members never see either.
+- The full card shows the last file scan from the integration's sensors ("No errors · 54 files · checked 03:17") before you run a new scan.
+- On narrow cards the tabs wrap into even rows instead of leaving "Template" alone on the second row.
+- On a phone, or with the sidebar hidden, the sidebar panel shows Home Assistant's toolbar with the menu button and the title, once.
+- Update the shared card layout module to 1.0.3: the full card opened from a small card shows its title once, in the window's header.
+
 ## 5.4.0 (2026-12-07)
 
 - Add three small card sizes for dashboards: `variant: button`, `tile` and `compact`. They show the YAML syntax errors from the last file scan, with files that could not be checked as separate warnings, how many files were checked and the time of the scan. They fit next to bubble or Mushroom buttons, and a tap opens the full YAML Checker in a dialog. Without `variant` the card looks and behaves exactly as before.

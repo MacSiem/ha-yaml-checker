@@ -32,7 +32,9 @@ async def _add(resources, url):
 
 
 async def _fix(hass):
-    manager = hass.data[REPAIRS_DOMAIN]["flow_manager"]
+    data = hass.data[REPAIRS_DOMAIN]
+    # A dict up to 2026.11; RepairsData with .flow_manager from 2026.12.
+    manager = data["flow_manager"] if isinstance(data, dict) else data.flow_manager
     flow = await manager.async_init(DOMAIN, data={"issue_id": ISSUE})
     return manager, flow
 
