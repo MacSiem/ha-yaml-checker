@@ -2625,27 +2625,17 @@ class HAYamlChecker extends HTMLElement {
       ]);
       const haVersion = configInfo.version || '?';
 
-      // Try to get log tail for errors
+      // Error and warning entries from HA's system log (administrators only):
+      // structured records, not a download and text search of the whole log file.
       let logErrors = '?';
       let logWarnings = '?';
       try {
-        const logs = await hass.callApi('GET', 'error_log');
-        if (typeof logs === 'string') {
-          logErrors = (logs.match(/ERROR/g) || []).length;
-          logWarnings = (logs.match(/WARNING/g) || []).length;
+        const logs = await hass.callWS({ type: 'system_log/list' });
+        if (Array.isArray(logs)) {
+          logErrors = logs.filter(entry => entry && ['ERROR', 'CRITICAL'].includes(entry.level)).length;
+          logWarnings = logs.filter(entry => entry && entry.level === 'WARNING').length;
         }
       } catch(e) { /* no log access */ }
-
-      // Check uptime via recorder / system health
-      let uptime = null;
-      try {
-        const sysHealth = await hass.callApi('GET', 'system_health');
-        if (sysHealth && sysHealth.homeassistant && sysHealth.homeassistant.info) {
-          uptime = sysHealth.homeassistant.info.run_as_root !== undefined
-            ? null
-            : sysHealth.homeassistant.info;
-        }
-      } catch(e) { /* no system_health */ }
 
       let scannedFiles = null;
       if (hass?.user?.is_admin && hass?.config?.components?.includes('ha_yaml_checker')) {

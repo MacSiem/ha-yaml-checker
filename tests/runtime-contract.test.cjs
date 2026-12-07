@@ -292,8 +292,51 @@ test('system inventory reads native WebSocket registries, not nonexistent REST r
     callApi: async (_method, route) => route === 'config' ? { version: '2026.9.3' } : '',
   };
   await instance._runFileScan();
-  assert.deepEqual(calls.sort(), ['config/area_registry/list', 'config/device_registry/list', 'config/entity_registry/list']);
+  assert.deepEqual(calls.sort(), ['config/area_registry/list', 'config/device_registry/list', 'config/entity_registry/list', 'system_log/list']);
   assert.equal(instance._scanResult.entityCount, 2);
+  dom.window.close();
+});
+
+// S1b: the log tally reads Home Assistant's structured system log instead of
+// downloading the whole error_log and searching it for "ERROR" (which also
+// counted the word inside messages), and the never-used system_health request is gone.
+test('log errors and warnings come from system_log/list; error_log and system_health are never requested', async () => {
+  const { instance, dom } = card();
+  const api = [];
+  const ws = [];
+  instance._hass = {
+    callWS: async message => {
+      ws.push(message.type);
+      if (message.type !== 'system_log/list') return [];
+      return [
+        { level: 'ERROR', message: ['Synthetic ERROR in a WARNING message'], count: 4 },
+        { level: 'CRITICAL', message: ['Synthetic critical'], count: 1 },
+        { level: 'WARNING', message: ['Synthetic ERROR text inside a warning'], count: 2 },
+        { level: 'INFO', message: ['ERROR WARNING words only'], count: 1 },
+        null,
+      ];
+    },
+    callApi: async (method, route) => { api.push(`${method} ${route}`); return route === 'config' ? { version: '2026.9.3' } : 'ERROR ERROR WARNING'; },
+  };
+  await instance._runFileScan();
+  assert.deepEqual(api, ['GET config']);
+  assert.ok(ws.includes('system_log/list'));
+  assert.equal(instance._scanResult.logErrors, 2, 'one per error or critical entry, not per word');
+  assert.equal(instance._scanResult.logWarnings, 1);
+  dom.window.close();
+});
+
+test('without system log access the log tally stays unknown', async () => {
+  const { instance, dom } = card();
+  instance._hass = {
+    callWS: async message => { if (message.type === 'system_log/list') throw new Error('Unauthorized'); return []; },
+    callApi: async (_method, route) => route === 'config' ? { version: '2026.9.3' } : '',
+  };
+  await instance._runFileScan();
+  assert.equal(instance._scanResult.logErrors, '?');
+  assert.equal(instance._scanResult.logWarnings, '?');
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'ha-yaml-checker.js'), 'utf8');
+  assert.doesNotMatch(source, /callApi\(\s*'GET',\s*'(error_log|system_health)'/);
   dom.window.close();
 });
 
