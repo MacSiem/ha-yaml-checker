@@ -1,3 +1,13 @@
+## 5.4.2 (2026-12-07)
+
+- Nothing to migrate. A Dashboard (card-only) install from HACS keeps working and keeps getting updates; adding the integration is optional and needs no further steps.
+- With both installed, the card loads from exactly one of them: the newer copy, and the integration's copy when both have the same version. The integration no longer keeps its own resource next to the Dashboard one, so the card is not loaded twice. It settles this at start-up and again whenever dashboard resources change, so removing, updating or downloading the Dashboard entry again in HACS needs no restart and no repair. A resource is switched in place (same entry), and only at the integration's own path, `/hacsfiles/ha-yaml-checker/ha-yaml-checker.js` or `/local/community/ha-yaml-checker/ha-yaml-checker.js`; copies at other paths are left as they are.
+- With YAML-managed resources nothing is edited; the integration adds the card as a frontend module only when the resources list no copy that can load, also after the Dashboard entry is removed while Home Assistant runs.
+- Removing or disabling the integration hands the card back to the Dashboard entry if it is still installed, instead of removing the resource.
+- The sidebar panel loads the same card module as the dashboards.
+- When the REST validator cannot be reached, Config Check runs Home Assistant's `homeassistant.check_config` action again, as the card-only 4.1 releases did, and shows valid or invalid with the reported errors; any other failure stays unknown.
+- Removed: the repair *Switch the YAML Checker resource* (an existing one is removed when Home Assistant starts), the card-only and double-load notices in the card, and the README migration steps, replaced by *Nothing to do when you update*.
+
 ## 5.4.1 (2026-12-07)
 
 - Moving from the Dashboard (card-only) install to the integration now works with no downtime. When the old HACS resource is still listed, the integration leaves it in place and opens the **Switch the YAML Checker resource** repair: after you submit it, the same resource entry points to the integration's copy, so dashboards never lose the card, and removing the Dashboard entry in HACS afterwards deletes only its own files. The README has the five steps and a HACS-only variant with a short break.

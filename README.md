@@ -11,7 +11,7 @@ configuration includes.
 
 [![Version](https://img.shields.io/github/v/release/MacSiem/ha-yaml-checker)](https://github.com/MacSiem/ha-yaml-checker/releases) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Current version: **5.4.1**. Requires Home Assistant 2025.2 or later. Version 5.4.1 moves an existing Dashboard (card-only) install to the integration with no downtime: see [Migrating from the Dashboard (card-only) install – no downtime](#migrating-from-the-dashboard-card-only-install--no-downtime). Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)), scan warning and file count sensors, and a file scan that follows `!include` and packages from `configuration.yaml` and says exactly what it covers (see [What the file scan covers](#what-the-file-scan-covers)).
+Current version: **5.4.2**. Requires Home Assistant 2025.2 or later. Version 5.4.2 needs nothing from you when you update: a Dashboard (card-only) install keeps working and updating, and with the integration next to it the card loads from one copy by itself (see [Nothing to do when you update](#nothing-to-do-when-you-update)). Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)), scan warning and file count sensors, and a file scan that follows `!include` and packages from `configuration.yaml` and says exactly what it covers (see [What the file scan covers](#what-the-file-scan-covers)).
 
 ## How it works
 
@@ -21,8 +21,10 @@ the read-only file scan once at startup (see [Entities, services and automations
 tabs, layout and optional support link; they do not change your HA configuration:
 
 1. **Config Check.** Calls HA's built-in validator (`POST
-   config/core/check_config`) and shows its result. If the call fails,
-   the status is unknown; a service acknowledgement is never treated as PASS.
+   config/core/check_config`) and shows its result. If that call fails, the
+   card runs the core action `homeassistant.check_config`, which fails when the
+   configuration is invalid, and shows valid or invalid with the reported
+   errors (no warnings). If both fail, the status is unknown.
 2. **Entity Validator.** Reads `hass.states` and the native administrator
    `automation/config` WebSocket command per automation, with bounded
    concurrency. It reports candidate references from readable automations;
@@ -97,155 +99,115 @@ These are native Home Assistant screenshots of version 5.1.0 on a synthetic stag
 
 ## Installation
 
-For the legacy Dashboard-card installation:
+Requires Home Assistant 2025.2 or newer.
 
-1. Open HACS → Custom repositories.
-2. Add `https://github.com/MacSiem/ha-yaml-checker` as category **Dashboard**.
-3. Install **YAML Checker** and reload your browser.
+**New installation.** In HACS, download **YAML Checker**. When HACS lists it as
+an **Integration**, restart Home Assistant and add **YAML Checker** in
+Settings → Devices & services. (Where HACS still lists it as a **Dashboard**,
+the card is ready after a browser reload and works on its own; the integration
+can be added later, see the end of the next section.) The integration adds the
+card to your dashboards by itself and an administrator sidebar panel at
+`/yaml-checker`: reload the browser and add `custom:ha-yaml-checker`.
 
-Version 5.0.0 introduced the **Integration** package; version 5.1.0 also
-includes reviewed check reports. To install the integration:
+Without HACS, download the source archive of the latest
+[GitHub release](https://github.com/MacSiem/ha-yaml-checker/releases/latest),
+copy the folder `custom_components/ha_yaml_checker` to
+`/config/custom_components/`, restart Home Assistant and add the integration.
 
-1. Install the files:
-   - **HACS:** once the default catalog lists this repository as an
-     **Integration**, install **YAML Checker** from HACS → Integrations.
-     Until then HACS installs the Dashboard card and does not allow adding
-     the same registered repository again as a custom Integration.
-   - **Manual:** copy `custom_components/ha_yaml_checker` from the
-     [latest release](https://github.com/MacSiem/ha-yaml-checker/releases)
-     into your `config/custom_components/` directory.
-2. Restart Home Assistant.
-3. **Settings → Devices & services → Add integration → YAML Checker.**
-4. Open the administrator sidebar at `/yaml-checker` or keep your dashboard
-   card. HA 2025.2 or later is required.
+**The card on its own** (Dashboard install, without the integration) runs every
+check of the card: Home Assistant's own configuration check, the entity
+validator, the system inventory, local Paste & Validate advice, the template
+tester and the common issues. The integration adds the file scan that follows
+`!include` from `configuration.yaml`, the YAML syntax check of pasted text with
+Home Assistant's parser, the sensors, the small card sizes' results and the
+sidebar panel.
 
-If the Dashboard card was installed before, follow
-[Migrating from the Dashboard (card-only) install – no downtime](#migrating-from-the-dashboard-card-only-install--no-downtime)
-instead, so that only one copy of the card is loaded.
+### Nothing to do when you update
 
-Without an existing card resource, storage mode creates one versioned module.
-YAML resource mode loads the bundled module automatically; existing YAML card
-definitions remain valid. After any frontend update, reload the browser to use
-the new module.
+- **Installed earlier from HACS as a Dashboard (card only)?** Nothing changes.
+  That entry keeps working and keeps getting updates in HACS as before.
+- **Want the integration's extras** (the file scan, the syntax check with Home
+  Assistant's parser, the sensors and the sidebar panel)? Adding the
+  integration is optional (how: see the last paragraph of this section). When
+  both are installed, the card loads from exactly one of them – the newer copy,
+  and the integration's copy when both have the same version – and switches by
+  itself when either is updated or removed. You do not edit resources, there is
+  no repair to confirm, and your cards and their settings stay as they are. The
+  sidebar panel uses the same copy as your dashboards.
+- **YAML-managed resources** are never edited. The integration adds the card as
+  a frontend module only when your resources do not list a copy that can load.
+  To list the integration's copy yourself, use
+  `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.2` with `type: module`.
+- Removing or disabling the integration hands the card back to the Dashboard
+  entry, if it is still installed.
 
-### Migrating from the Dashboard (card-only) install – no downtime
+HACS keeps an installed entry in its category. Only if you deliberately want
+the Dashboard entry itself to become an Integration entry: remove it in HACS,
+restart, download YAML Checker as an Integration, restart again and add the
+integration. Your cards keep their settings.
 
-Your cards keep working at every step, and their settings carry over: the card
-configuration lives in your dashboards and the card's own preferences (the last
-tab and closed hints) in the browser, and neither depends on how the card is
-installed. Your dashboard cards are not edited at any step.
+## Instalacja
 
-1. Back up Home Assistant. Download `ha-yaml-checker-<version>.zip` from the
-   latest [GitHub release](https://github.com/MacSiem/ha-yaml-checker/releases/latest)
-   and copy the folder `custom_components/ha_yaml_checker` to
-   `/config/custom_components/`. Do not touch the Dashboard entry in HACS yet.
-2. Restart Home Assistant and add **YAML Checker** in Settings → Devices &
-   services → Add integration. Your cards keep working from the old resource: the
-   integration leaves it in place, does not add a second copy and opens a repair.
-3. Open Settings → System → Repairs, select **Switch the YAML Checker resource**
-   and submit it. The same resource entry now points to the integration's copy
-   (`/ha_yaml_checker/ha-yaml-checker.js?v=5.4.1…`) in one step, so there is no
-   moment without the card. Refresh the browser.
-4. Remove the YAML Checker **Dashboard** entry in HACS. It now deletes only its
-   own files; the resource stays with the integration.
-5. Restart Home Assistant. Once HACS lists YAML Checker as an **Integration**,
-   download it there to get updates through HACS.
+Wymaga Home Assistant 2025.2 lub nowszego.
 
-The repair switches only a resource at
-`/hacsfiles/ha-yaml-checker/ha-yaml-checker.js` or
-`/local/community/ha-yaml-checker/ha-yaml-checker.js`. A copy at another path
-(for example a manual `/local` copy) is left to you: remove that entry on the
-Resources screen and add exactly `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.1`
-as a **JavaScript module**. For YAML-managed resources, remove the old YAML
-Checker entry from `lovelace.resources`, restart Home Assistant and refresh the
-browser: in YAML mode the integration loads the card itself, without a resource
-entry. Keep all other entries; the integration never changes a resource of
-another card. A legacy `panel_custom` entry with
-`js_url: /local/community/ha-yaml-checker/ha-yaml-checker.js` stops working when
-the Dashboard files are removed; remove it and use the integration's sidebar
-panel instead.
+**Nowa instalacja.** W HACS pobierz **YAML Checker**. Gdy HACS pokazuje go jako
+**Integration**, uruchom Home Assistant ponownie i dodaj **YAML Checker** w
+Ustawienia → Urządzenia oraz usługi. (Tam, gdzie HACS pokazuje go jeszcze jako
+**Dashboard**, karta działa samodzielnie po odświeżeniu przeglądarki, a
+integrację można dodać później, patrz koniec następnej sekcji.) Integracja sama
+dodaje kartę do dashboardów oraz panel boczny administratora pod `/yaml-checker`:
+odśwież przeglądarkę i dodaj `custom:ha-yaml-checker`.
 
-**HACS only (with a short break).** Remove the Dashboard entry in HACS, restart,
-download YAML Checker as an Integration in HACS, restart and add the integration.
-Between removing the Dashboard entry and adding the integration your YAML Checker
-cards show an error ("Custom element doesn't exist"); they work again once the
-integration is added and the browser is refreshed.
+Bez HACS pobierz archiwum źródeł najnowszego
+[wydania na GitHubie](https://github.com/MacSiem/ha-yaml-checker/releases/latest),
+skopiuj folder `custom_components/ha_yaml_checker` do
+`/config/custom_components/`, uruchom HA ponownie i dodaj integrację.
 
-To go back, remove the Integration (this also removes every resource on its own
-path, including the switched one), reinstall the Dashboard card in HACS and
-refresh the browser.
+**Sama karta** (instalacja Dashboard, bez integracji) wykonuje wszystkie
+sprawdzenia karty: kontrolę konfiguracji Home Assistant, walidator encji,
+przegląd systemu, lokalne podpowiedzi Paste & Validate, tester szablonów i
+typowe problemy. Integracja dodaje skan plików od `configuration.yaml` przez
+`!include`, sprawdzanie składni wklejonego YAML parserem Home Assistant,
+sensory, wyniki małych rozmiarów karty i panel boczny.
 
-Administrators see a notice at the top of the full card while the migration is
-not finished: without the integration it says that HACS installed only the card
-and links here; with the integration and a copy still loading from outside it,
-it names that copy and points to Settings → Repairs. The × in its corner hides
-it in this browser. Household members (non-admin users) never see it.
+### Przy aktualizacji nic nie trzeba robić
 
-### Migracja z instalacji Dashboard (sama karta) – bez przerwy
+- **Instalacja z HACS jako Dashboard (sama karta)?** Nic się nie zmienia. Ten
+  wpis działa dalej i jak dotąd dostaje aktualizacje w HACS.
+- **Dodatkowe funkcje integracji** (skan plików, sprawdzanie składni parserem
+  Home Assistant, sensory i panel boczny) są opcjonalne (jak dodać: ostatni
+  akapit tej sekcji). Gdy zainstalowane są obie, karta ładuje się z dokładnie
+  jednej – nowszej kopii, a przy tej samej wersji z kopii integracji – i
+  przełącza się sama, gdy którąś zaktualizujesz albo usuniesz. Nie edytujesz
+  zasobów, nie ma naprawy do zatwierdzenia, a karty i ich ustawienia zostają bez
+  zmian. Panel boczny używa tej samej kopii co dashboardy.
+- **Zasoby zarządzane w YAML** nie są edytowane. Integracja dodaje kartę jako
+  moduł frontendu tylko wtedy, gdy zasoby nie wskazują działającej kopii.
+  Kopię integracji możesz wpisać sam:
+  `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.2` z `type: module`.
+- Usunięcie albo wyłączenie integracji oddaje kartę wpisowi Dashboard, jeśli
+  jest zainstalowany.
 
-Karty działają na każdym kroku, a ustawienia przechodzą bez zmian: konfiguracja
-karty jest w dashboardach, a preferencje karty (ostatnia zakładka i zamknięte
-podpowiedzi) w przeglądarce i żadne z nich nie zależy od sposobu instalacji.
-Karty nie są edytowane.
-
-1. Zrób kopię zapasową HA. Pobierz `ha-yaml-checker-<wersja>.zip` z najnowszego
-   [wydania na GitHubie](https://github.com/MacSiem/ha-yaml-checker/releases/latest)
-   i skopiuj folder `custom_components/ha_yaml_checker` do
-   `/config/custom_components/`. Wpisu Dashboard w HACS jeszcze nie ruszaj.
-2. Uruchom HA ponownie i dodaj **YAML Checker** w Ustawienia → Urządzenia oraz
-   usługi → Dodaj integrację. Karty działają dalej ze starego zasobu: integracja go
-   zostawia, nie dodaje drugiej kopii i otwiera naprawę.
-3. Otwórz Ustawienia → System → Naprawy, wybierz **Przełącz zasób YAML Checker**
-   i zatwierdź. Ten sam wpis zasobu wskazuje teraz kopię integracji
-   (`/ha_yaml_checker/ha-yaml-checker.js?v=5.4.1…`) w jednym kroku, więc karta nie
-   znika ani na chwilę. Odśwież przeglądarkę.
-4. Usuń wpis YAML Checker **Dashboard** w HACS. Usuwa on już tylko własne pliki;
-   zasób zostaje przy integracji.
-5. Uruchom HA ponownie. Gdy HACS pokaże YAML Checker jako **Integration**, pobierz
-   ją tam, żeby dostawać aktualizacje przez HACS.
-
-Naprawa przełącza tylko zasób pod `/hacsfiles/ha-yaml-checker/ha-yaml-checker.js`
-albo `/local/community/ha-yaml-checker/ha-yaml-checker.js`. Kopię pod inną ścieżką
-(np. ręczną kopię w `/local`) usuń sam na ekranie Zasoby i dodaj jako **moduł
-JavaScript** dokładnie `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.1`. Dla zasobów
-YAML usuń stary wpis YAML Checker z `lovelace.resources`, uruchom HA ponownie i
-odśwież przeglądarkę: w trybie YAML integracja wczytuje kartę sama, bez wpisu w
-zasobach. Pozostałe wpisy zostaw; integracja nie zmienia zasobów innych kart. Stary
-wpis `panel_custom` z `js_url: /local/community/ha-yaml-checker/ha-yaml-checker.js`
-przestaje działać po usunięciu plików Dashboard; usuń go i korzystaj z panelu
-bocznego integracji.
-
-**Tylko przez HACS (z krótką przerwą).** Usuń wpis Dashboard w HACS, uruchom HA
-ponownie, pobierz YAML Checker w HACS jako Integration, uruchom ponownie i dodaj
-integrację. Od usunięcia wpisu Dashboard do dodania integracji karty YAML Checker
-pokazują błąd („Custom element doesn't exist”); działają znowu po dodaniu
-integracji i odświeżeniu przeglądarki.
-
-Aby wrócić, usuń integrację (usuwa też każdy zasób pod własną ścieżką, także
-przełączony), zainstaluj ponownie kartę Dashboard w HACS i odśwież przeglądarkę.
-
-Dopóki migracja nie jest skończona, administratorzy widzą na górze pełnej karty
-komunikat: bez integracji, że HACS zainstalował tylko kartę, z odnośnikiem do tej
-sekcji; z integracją i kopią karty ładowaną spoza niej – ścieżkę tej kopii i
-wskazanie na Ustawienia → Naprawy. Przycisk × w jego rogu ukrywa go w tej
-przeglądarce. Domownicy (użytkownicy bez uprawnień administratora) go nie widzą.
+HACS zostawia zainstalowany wpis w jego kategorii. Tylko jeśli świadomie chcesz
+zmienić sam wpis Dashboard na Integration: usuń go w HACS, uruchom HA ponownie,
+pobierz YAML Checker jako Integration, uruchom ponownie i dodaj integrację.
+Karty zachowują ustawienia.
 
 ### Upgrade and removal
 
-Back up your Home Assistant configuration before upgrading. Update the integration
-through its original installation method, restart Home Assistant and reload the
-browser. Check the version badge and run a scan; an incomplete or unreadable scan
-is not a pass. Existing dashboard cards and unrelated resources are retained.
-If a separate Dashboard resource is still listed, the integration opens the
-**Switch the YAML Checker resource** repair (see the migration above).
+Back up your Home Assistant configuration before upgrading. Update through the
+original installation method, restart Home Assistant if the integration changed
+and reload the browser. Check the version badge and run a scan; an incomplete or
+unreadable scan is not a pass. Existing dashboard cards and unrelated resources
+are retained.
 
 To remove the integration, remove its config entry in Devices & services, then
 uninstall it through HACS or remove its manually installed component directory
-and restart Home Assistant. The integration removes its own panel and every
-resource on its own path `/ha_yaml_checker/…` (also one switched by the repair);
-it does not remove a separate Dashboard plugin, its resource, or dashboard cards.
-Remove those separately only if you no longer need them. To roll back, reinstall
-the previous integration package and matching card, restart and reload the browser.
+and restart Home Assistant. The integration removes its own panel. Its dashboard
+resource goes back to the Dashboard entry when that is still installed;
+otherwise it is removed. Resources of other cards and copies at other paths are
+never changed. To roll back, reinstall the previous package, restart and reload
+the browser.
 
 ### Editing a card with a draft
 

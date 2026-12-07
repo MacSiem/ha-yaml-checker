@@ -43,7 +43,7 @@ test('card picker entry is registered once even when the bundle is evaluated twi
 test('both bundled copies stay identical', () => {
   const copy = readFileSync(path.join(__dirname, '..', 'custom_components', 'ha_yaml_checker', 'www', 'ha-yaml-checker.js'), 'utf8');
   assert.equal(copy, SOURCE);
-  assert.match(SOURCE.split('\n')[0], /v5\.4\.1 —/);
+  assert.match(SOURCE.split('\n')[0], /v5\.4\.2 —/);
   assert.doesNotMatch(SOURCE.split('\n')[0], /unreleased/i);
 });
 
