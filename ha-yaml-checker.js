@@ -513,10 +513,11 @@ function createYamlReports({now = () => Date.now(), monotonic = () => performanc
 }
 // END HA YAML REPORTS V1
 
-// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.0 SHA256 63c748d9cce9dd07af85b92c508cb720ab616bd8aff2348e3fa59c0c72299617
+// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.3 SHA256 23dc9e1be8262e1f655f74cdb2d1e1de19738d269f8810832cf1f5a31af2a9a5
 // HA_CARD_LAYOUT_START
-// HA Tools card layout DB1: variants, sections grid, appearance, tap/hold/double
-// actions, small-card summary rendering, ha-form editor schema and guarded
+// HA Tools card layout DB1 1.0.3 (ha-tools-shared shared/ha-tools-card-layout.js):
+// variants, sections grid, appearance, tap/hold/double actions, small-card
+// summary rendering, full-card dialog, ha-form editor schema and guarded
 // registration. Vendored inside each consumer's closure, never a window API.
 //
 // Contract for consumers (one card):
@@ -529,10 +530,15 @@ function createYamlReports({now = () => Date.now(), monotonic = () => performanc
 //                       L.bindCardActions(root.querySelector('[data-hat-open]'), {
 //                         tap: () => L.fireTapAction(this, L.tapAction(this._layout), {tagName, config: L.fullConfigFor(this._raw), hass}),
 //                         hold: ..., doubleTap: ... });
+//   full card         reads showTitle(config): false inside the full-card dialog, where
+//                       only the card's own title text is hidden (actions, status stay).
 //   `variant` absent (normalized.variant === null) means the tool's own legacy
 //   rendering and SPEC.fullGrid: existing YAML must render exactly as before.
 //   Persist the raw config; the normalized object is runtime-only.
 function createCardLayoutV1() {
+  // Not named VERSION: frontend publish checks take a plugin's own version from
+  // a version constant of that name in the asset, and this module is vendored into plugins.
+  const LAYOUT_VERSION = '1.0.3';
   const VARIANTS = ['button', 'tile', 'compact', 'full'];
   const TAP_KINDS = ['full', 'more-info', 'navigate'];
   const GESTURE_KINDS = ['none', 'full', 'more-info', 'navigate'];
@@ -552,6 +558,10 @@ function createCardLayoutV1() {
   // Shared by layoutCss and estimateRows: every text line is nowrap+ellipsis
   // and actions never wrap, so heights do not depend on the card width.
   const METRICS = {row:56, gap:8, pad:8, icon:36, line:20, small:16, action:36, lineGap:4};
+  // Button and tile wider than 140 px follow Bubble Card's button (measured on
+  // a live dashboard): 42 px icon circle, 24 px glyph, 10 px to the text, 13/18
+  // name, 12/18 state at 70 % opacity, 16 px after the text.
+  const BUTTON = {icon:42, glyph:24, textGap:10, name:13, state:12, line:18, end:16, stateOpacity:0.7};
   const ENTITY_ID = /^[a-z0-9_]+\.[a-z0-9_]+$/;
   const ICON = /^[a-z0-9-]+:[a-z0-9-]+$/;
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -729,7 +739,8 @@ function createCardLayoutV1() {
     return {kind:'none'};
   }
   // Dispatches HA's own frontend events; never calls services. Returns true
-  // when handled. 'open-full' needs fullCard = {tagName, config, hass?, title?, language?}.
+  // when handled. 'open-full' needs fullCard = {tagName, config, hass?, title?, language?};
+  // the dialog title is the small card's name, title or tool name (displayNameFor).
   function fireTapAction(host, descriptor, fullCard) {
     const win = host?.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
     if (!win || !descriptor) return false;
@@ -774,15 +785,33 @@ function createCardLayoutV1() {
   }
   // The config given to the full card inside the dialog: same tool settings,
   // full layout, no small-card keys (prevents a dialog opening a dialog).
+  // The dialog header already shows the title, so show_title: false asks the
+  // card to hide only its own title text; its header actions and status stay.
+  // show_header is never set here: an explicit value in the YAML passes through.
+  // A card that ignores show_title shows the title twice, which is harmless.
   function fullConfigFor(config = {}) {
     const out = copy(config);
     for (const key of ['compact', 'tap_target', 'tap_entity', 'navigation_path', 'hold_action', 'double_tap_action', 'appearance', 'accent', 'show_icon', 'show_name', 'show_state', 'icon', 'name', 'quick_actions']) delete out[key];
     out.variant = 'full';
+    out.show_title = config?.show_title === true;
     return out;
+  }
+  // Whether a card shows its own title text (false only for show_title: false).
+  const showTitle = config => config?.show_title !== false;
+  // The full-card dialog title of a small card: its `name`, then its `title`,
+  // then the tool's name, as renderSummary writes it on the [data-hat-open]
+  // element; '' when absent.
+  function displayNameFor(host) {
+    const el = host?.shadowRoot?.querySelector?.('[data-hat-open][data-hat-name]');
+    return el ? el.getAttribute('data-hat-name') || '' : '';
   }
 
   // ---- full card dialog ---------------------------------------------------
   const DIALOG_TAG = 'ha-tools-full-card-dialog-v1';
+  // Behaviour revision of the dialog element. A window defines the element
+  // once; when an older bundle defined it first, this copy uses its own tag
+  // (DIALOG_TAG-r<revision>) instead of the older behaviour.
+  const DIALOG_REVISION = 2;
   const DIALOG_CSS = `:host{position:fixed;inset:0;z-index:8;pointer-events:none}
 dialog{pointer-events:auto;box-sizing:border-box;inline-size:min(calc(100vw - 32px),960px);max-inline-size:none;max-block-size:calc(100dvh - 32px);padding:0;border:var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color,#e0e0e0));border-radius:var(--ha-dialog-border-radius,var(--ha-card-border-radius,12px));background:var(--ha-dialog-surface-background,var(--card-background-color,#fff));color:var(--primary-text-color,#212121);overflow:hidden;display:flex;flex-direction:column}
 dialog:not([open]){display:none}
@@ -792,62 +821,186 @@ h2{flex:1;min-inline-size:0;margin:0;font-size:18px;line-height:24px;font-weight
 button{display:grid;place-items:center;inline-size:44px;block-size:44px;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;font:inherit;cursor:pointer}
 button:focus-visible{outline:2px solid var(--primary-color,#03a9f4);outline-offset:2px}
 .body{overflow:auto;overscroll-behavior:contain;padding:8px;min-block-size:0}
+[data-hat-guard]{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;opacity:0}
 @media (max-width:599px){dialog{inline-size:100vw;block-size:100dvh;max-block-size:100dvh;margin:0;border:0;border-radius:0}}`;
+  // Sequential focus order of a subtree, across open shadow roots and slots
+  // (flat tree order). Hidden, disabled and inert elements are skipped.
+  function tabbableElements(root) {
+    const out = [];
+    const visible = el => typeof el.checkVisibility === 'function' ? el.checkVisibility({visibilityProperty:true, checkVisibilityCSS:true}) : el.getClientRects?.().length > 0;
+    const tabbable = el => el.tabIndex >= 0 && el.disabled !== true && !el.matches?.(':disabled') && !el.inert && !el.hasAttribute?.('data-hat-guard') && visible(el);
+    const children = node => {
+      if (node.shadowRoot) return [...node.shadowRoot.children];
+      if (node.localName === 'slot' && typeof node.assignedElements === 'function') {
+        const assigned = node.assignedElements({flatten:true});
+        if (assigned.length) return assigned;
+      }
+      return [...(node.children || [])];
+    };
+    const visit = node => { for (const el of children(node)) { if (el.inert) continue; if (tabbable(el)) out.push(el); visit(el); } };
+    visit(root);
+    return out;
+  }
+  // Where Tab / Shift+Tab must move focus so it never leaves the modal dialog;
+  // null lets the browser move it. `inside` = focus is in the dialog,
+  // `active` = the deepest focused element, `list` = tabbableElements(dialog).
+  function tabTrapTarget({shift = false, inside = true, active = null, list = []} = {}) {
+    if (!list.length) return null;
+    const first = list[0], last = list[list.length - 1];
+    if (!inside) return shift ? last : first;
+    if (!shift && active === last) return first;
+    if (shift && active === first) return last;
+    return null;
+  }
+  // Where focus goes when the dialog closes: the opener while it is still in
+  // the page; after the small card re-rendered (opener replaced), the
+  // [data-hat-open] element of the same card, then the card itself.
+  function returnTarget(opener, host) {
+    if (opener?.isConnected) return opener;
+    if (!host?.isConnected) return null;
+    const open = host.shadowRoot?.querySelector?.('[data-hat-open]');
+    return open?.isConnected ? open : host;
+  }
+  // Focused elements from the document down through open shadow roots.
+  function activeChain(doc) {
+    const chain = [];
+    for (let a = doc.activeElement; a; a = a.shadowRoot?.activeElement) chain.push(a);
+    return chain;
+  }
+  // True when `el` sits inside an open modal <dialog> other than `own`.
+  function inOtherModal(el, own) {
+    for (let n = el; n; n = n.parentNode || n.host) if (n !== own && n.localName === 'dialog' && n.matches?.(':modal')) return true;
+    return false;
+  }
   // Defined once per window, whichever bundle loads first.
   function defineFullCardDialog(win) {
-    if (win.customElements.get(DIALOG_TAG)) return DIALOG_TAG;
-    win.customElements.define(DIALOG_TAG, class extends win.HTMLElement {
-      open({tagName, config, hass, title, language, opener}) {
+    const existing = win.customElements.get(DIALOG_TAG);
+    if (existing && (existing.haToolsRevision || 0) >= DIALOG_REVISION) return DIALOG_TAG;
+    const tag = existing ? `${DIALOG_TAG}-r${DIALOG_REVISION}` : DIALOG_TAG;
+    if (win.customElements.get(tag)) return tag;
+    win.customElements.define(tag, class extends win.HTMLElement {
+      static get haToolsRevision() { return DIALOG_REVISION; }
+      open({tagName, config, hass, title, language, opener, host}) {
         const doc = this.ownerDocument, view = doc.defaultView, pl = String(language || '').startsWith('pl');
         const root = this.shadowRoot || this.attachShadow({mode:'open'});
-        root.innerHTML = `<style>${DIALOG_CSS}</style><dialog aria-labelledby="t"><header><h2 id="t"></h2><button type="button" data-close><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon></button></header><div class="body"></div></dialog>`;
+        root.innerHTML = `<style>${DIALOG_CSS}</style><dialog aria-labelledby="t" aria-modal="true"><header><h2 id="t"></h2><button type="button" data-close autofocus><ha-icon icon="mdi:close" aria-hidden="true"></ha-icon></button></header><div class="body"></div><span data-hat-guard tabindex="0" aria-hidden="true"></span></dialog>`;
         root.querySelector('h2').textContent = title ? String(title) : '';
-        root.querySelector('[data-close]').setAttribute('aria-label', pl ? 'Zamknij' : 'Close');
+        const close = root.querySelector('[data-close]');
+        close.setAttribute('aria-label', pl ? 'Zamknij' : 'Close');
         const card = doc.createElement(tagName);
         card.setConfig(copy(config || {}));
         if (hass) card.hass = hass;
         root.querySelector('.body').append(card);
-        this._card = card; this._opener = opener || null;
+        this._card = card; this._opener = opener || null; this._host = host || null;
         this._id = Math.random().toString(36).slice(2);
         this._popstate = () => { if (view.history.state?.haToolsFullCard !== this._id) this.close(true); };
         const dialog = root.querySelector('dialog');
         dialog.addEventListener('cancel', event => { event.preventDefault(); this.close(); });
-        root.querySelector('[data-close]').addEventListener('click', () => this.close());
+        close.addEventListener('click', () => this.close());
+        // Focus trap: Tab after the last control and Shift+Tab before the close
+        // button wrap around, so focus never reaches the page or browser chrome.
+        // A dialog Home Assistant opens on top (more-info from a row in the
+        // full card) keeps its own focus; ours resumes when it closes.
+        this._keydown = event => {
+          if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+          const chain = activeChain(doc), active = chain[chain.length - 1] || null, inside = chain.includes(this);
+          if (!inside && inOtherModal(active, dialog)) return;
+          const target = tabTrapTarget({shift:event.shiftKey, inside, active, list:tabbableElements(dialog)});
+          if (target) { event.preventDefault(); target.focus(); }
+        };
+        this._lastFocus = null;
+        dialog.addEventListener('focusin', event => { this._lastFocus = event.composedPath()[0] || null; });
+        this._dialogClosed = () => setTimeout(() => {
+          if (!this._id) return;
+          const chain = activeChain(doc), active = chain[chain.length - 1] || null;
+          if (chain.includes(this) || inOtherModal(active, dialog)) return;
+          (this._lastFocus?.isConnected ? this._lastFocus : close).focus({preventScroll:true});
+        }, 0);
+        // Navigation from inside the full card leaves the dialog behind.
+        this._href = view.location.href;
+        this._location = () => { if (view.location.href !== this._href) this.close(true); };
+        root.querySelector('[data-hat-guard]').addEventListener('focus', () => close.focus());
+        doc.addEventListener('keydown', this._keydown, true);
         view.history.pushState({...(view.history.state || {}), haToolsFullCard:this._id}, '', view.location.href);
         view.addEventListener('popstate', this._popstate);
+        view.addEventListener('location-changed', this._location);
+        view.addEventListener('dialog-closed', this._dialogClosed);
         dialog.showModal();
+        this._setBackground(true);
+        if (root.activeElement !== close) close.focus();
         return this;
+      }
+      // The page behind the modal is inert and hidden from assistive technology
+      // while it is open; only what this dialog changed is restored. Mounted in
+      // Home Assistant's root, that is the branch holding the page and the
+      // opener plus the other body children; HA's own dialogs mounted beside
+      // it stay usable, so more-info opened from the full card works.
+      _backgroundTargets() {
+        const doc = this.ownerDocument, mount = this.parentNode;
+        const skip = el => el === this || el.inert || ['script', 'style', 'link', 'template', 'meta'].includes(el.localName);
+        if (!mount || mount === doc.body) return [...doc.body.children].filter(el => !skip(el));
+        let branch = null;
+        for (let n = this._opener; n; n = n.parentNode || n.host) if (n.parentNode === mount) { branch = n; break; }
+        return [...[...mount.children].filter(el => !skip(el) && (el === branch || el.localName === 'home-assistant-main')),
+          ...[...doc.body.children].filter(el => el !== mount.host && !skip(el))];
+      }
+      _setBackground(hidden) {
+        if (hidden) {
+          this._background = [];
+          for (const el of this._backgroundTargets()) {
+            this._background.push([el, el.getAttribute('aria-hidden')]);
+            el.inert = true; el.setAttribute('aria-hidden', 'true');
+          }
+          return;
+        }
+        for (const [el, aria] of this._background || []) {
+          el.inert = false;
+          if (aria === null) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', aria);
+        }
+        this._background = [];
       }
       set hass(value) { if (this._card) this._card.hass = value; }
       get card() { return this._card || null; }
+      disconnectedCallback() { if (this._id) this.close(true); }
       close(fromHistory = false) {
         if (!this._id) return;
-        const view = this.ownerDocument.defaultView, id = this._id;
+        const doc = this.ownerDocument, view = doc.defaultView, id = this._id;
         this._id = null;
         view.removeEventListener('popstate', this._popstate);
+        view.removeEventListener('location-changed', this._location);
+        view.removeEventListener('dialog-closed', this._dialogClosed);
+        doc.removeEventListener('keydown', this._keydown, true);
+        this._setBackground(false);
         this.shadowRoot?.querySelector('dialog')?.close();
         if (!fromHistory && view.history.state?.haToolsFullCard === id) view.history.back();
         this.remove();
-        if (this._opener?.isConnected) this._opener.focus({preventScroll:true});
+        returnTarget(this._opener, this._host)?.focus({preventScroll:true});
         this.dispatchEvent(new view.CustomEvent('closed'));
       }
     });
-    return DIALOG_TAG;
+    return tag;
   }
   const openDialogs = new WeakMap();
-  // Native <dialog>.showModal(): focus stays inside, Esc and browser back
-  // close it, full-screen sheet below 600 px. Forward hass with handle.hass = hass.
+  // Native <dialog>.showModal() plus a focus trap and an inert page behind it:
+  // Tab wraps inside, Esc and browser back close it, focus returns to the
+  // opener, full-screen sheet below 600 px. Forward hass with handle.hass = hass.
+  // Mounted where Home Assistant mounts its own dialogs (the home-assistant
+  // shadow root; document.body elsewhere), so the frontend events of the full
+  // card (hass-more-info, hass-action, show-dialog, hass-notification,
+  // context-request ...) reach HA's root listeners on their normal path.
+  // The title is the small card's name, then its title, then the tool's name
+  // (displayNameFor), then options.title, then the config's title.
   function openFullCardDialog(host, tagName, fullConfig, options = {}) {
     const doc = host.ownerDocument, win = doc.defaultView;
     const current = openDialogs.get(host);
     if (current?.isConnected) return current;
-    defineFullCardDialog(win);
-    const element = doc.createElement(DIALOG_TAG);
-    doc.body.append(element);
+    const element = doc.createElement(defineFullCardDialog(win));
+    const ha = doc.querySelector('home-assistant');
+    (ha?.shadowRoot || doc.body).append(element);
     const opener = options.opener || host.shadowRoot?.activeElement || host;
     try {
       element.open({tagName, config:fullConfig, hass:options.hass ?? host.hass ?? host._hass,
-        title:options.title ?? fullConfig?.title, language:options.language ?? (host.hass ?? host._hass)?.language, opener});
+        title:displayNameFor(host) || options.title || fullConfig?.title, language:options.language ?? (host.hass ?? host._hass)?.language, opener, host});
     } catch (error) { element.remove(); throw error; }
     openDialogs.set(host, element);
     element.addEventListener('closed', () => { if (openDialogs.get(host) === element) openDialogs.delete(host); });
@@ -863,26 +1016,34 @@ button:focus-visible{outline:2px solid var(--primary-color,#03a9f4);outline-offs
     if (normalized.appearance === 'flat') {
       vars['--hat-l-bg'] = 'var(--ha-tools-card-background,transparent)';
       vars['--hat-l-border'] = 'var(--ha-tools-card-border,none)';
+      vars['--hat-l-shadow'] = 'var(--ha-tools-card-box-shadow,none)';
     }
-    if (normalized.accent === 'theme') vars['--hat-l-accent'] = 'var(--ha-tools-accent,var(--primary-color,#03a9f4))';
+    if (normalized.accent === 'theme') {
+      vars['--hat-l-accent'] = 'var(--ha-tools-accent,var(--primary-color,#03a9f4))';
+      vars['--hat-l-glyph'] = 'var(--hat-l-accent)';
+    }
     return vars;
   }
   const styleAttr = vars => Object.entries(vars).map(([k, v]) => `${k}:${v}`).join(';');
-  const m = METRICS;
+  const m = METRICS, b = BUTTON;
   const layoutCss = `.hat-l{container-type:inline-size;box-sizing:border-box;min-inline-size:0;block-size:100%;overflow:hidden;font:inherit;color:var(--primary-text-color,#212121);
 --hat-l-state:var(--secondary-text-color,#727272);
 --hat-l-bg:var(--ha-tools-card-background,var(--ha-card-background,var(--card-background-color,#fff)));
 --hat-l-border:var(--ha-tools-card-border,var(--ha-card-border-width,1px) solid var(--ha-card-border-color,var(--divider-color,#e0e0e0)));
 --hat-l-radius:var(--ha-tools-card-radius,var(--ha-card-border-radius,12px));
+--hat-l-shadow:var(--ha-tools-card-box-shadow,var(--bubble-button-box-shadow,var(--bubble-box-shadow,var(--ha-card-box-shadow,none))));
 --hat-l-pill-h:var(--ha-tools-pill-height,${m.row}px);
 --hat-l-accent:var(--ha-tools-accent,var(--hat-l-state));
-background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-radius);display:flex;align-items:center;gap:8px;padding:0 ${m.pad}px}
+--hat-l-icon-bg:var(--ha-tools-icon-background,var(--bubble-button-icon-background-color,var(--bubble-icon-background-color,var(--secondary-background-color,#e5e5e5))));
+--hat-l-glyph:var(--ha-tools-icon-color,var(--bubble-icon-color,var(--primary-text-color,#212121)));
+background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-radius);box-shadow:var(--hat-l-shadow);display:flex;align-items:center;gap:8px;padding:0 ${m.pad}px}
 .hat-l[data-state=ok]{--hat-l-state:var(--success-color,#43a047)}
 .hat-l[data-state=warn]{--hat-l-state:var(--warning-color,#ffa600)}
 .hat-l[data-state=error]{--hat-l-state:var(--error-color,#db4437)}
 .hat-l[data-state=idle]{--hat-l-state:var(--disabled-text-color,var(--secondary-text-color,#727272))}
+.hat-l[data-state=warn],.hat-l[data-state=error]{--hat-l-glyph:var(--hat-l-accent)}
 .hat-l[data-variant=button]{block-size:var(--hat-l-pill-h)}
-.hat-l-main{flex:1 1 auto;min-inline-size:0;display:flex;align-items:center;gap:10px;align-self:stretch;cursor:pointer;border-radius:inherit;outline:none;-webkit-tap-highlight-color:transparent;user-select:none}
+.hat-l-main{flex:1 1 auto;min-inline-size:0;display:flex;align-items:center;gap:${b.textGap}px;align-self:stretch;cursor:pointer;border-radius:inherit;outline:none;-webkit-tap-highlight-color:transparent;user-select:none}
 .hat-l-main:focus-visible,.hat-l button:focus-visible{outline:2px solid var(--primary-color,#03a9f4);outline-offset:-2px}
 .hat-l-icon{flex:none;display:grid;place-items:center;inline-size:${m.icon}px;block-size:${m.icon}px;border-radius:50%;color:var(--hat-l-accent);background:color-mix(in srgb,var(--hat-l-accent) 18%,transparent);--mdc-icon-size:22px}
 .hat-l-text{flex:1 1 auto;min-inline-size:0;display:grid}
@@ -890,7 +1051,10 @@ background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-
 .hat-l-name{font-size:14px;line-height:${m.line}px;font-weight:500}
 .hat-l-line{font-size:12px;line-height:${m.small}px;color:var(--secondary-text-color,#727272)}
 .hat-l-value{font-weight:600;color:var(--primary-text-color,#212121)}
-.hat-l[data-variant=button] .hat-l-name,.hat-l[data-variant=tile] .hat-l-name{font-weight:600}
+.hat-l[data-variant=button] .hat-l-icon,.hat-l[data-variant=tile] .hat-l-icon{inline-size:${b.icon}px;block-size:${b.icon}px;--mdc-icon-size:${b.glyph}px;color:var(--hat-l-glyph);background:var(--hat-l-icon-bg)}
+.hat-l[data-variant=button] .hat-l-text,.hat-l[data-variant=tile] .hat-l-text{padding-inline-end:${b.end - m.pad}px}
+.hat-l[data-variant=button] .hat-l-name,.hat-l[data-variant=tile] .hat-l-name{font-size:${b.name}px;line-height:${b.line}px;font-weight:600}
+.hat-l[data-variant=button] .hat-l-line,.hat-l[data-variant=tile] .hat-l-line{font-size:${b.state}px;line-height:${b.line}px;color:var(--primary-text-color,#212121);opacity:${b.stateOpacity}}
 .hat-l[data-variant=button] .hat-l-value,.hat-l[data-variant=tile] .hat-l-value{font-weight:400;color:inherit}
 .hat-l-line .hat-l-secondary::before{content:" · "}
 .hat-l-actions{flex:none;display:flex;flex-wrap:nowrap;gap:4px;min-inline-size:0}
@@ -905,7 +1069,7 @@ background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-
 .hat-l-summary{font-size:13px;line-height:${m.line}px;color:var(--secondary-text-color,#727272);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hat-l[data-variant=compact] .hat-l-actions button{flex:1 1 0;min-inline-size:0}
 @container (max-width:239px){.hat-l[data-variant=button] .hat-l-actions,.hat-l[data-variant=tile] .hat-l-actions,.hat-l[data-variant=button] .hat-l-line .hat-l-secondary,.hat-l[data-variant=tile] .hat-l-line .hat-l-secondary{display:none}.hat-l-action-label{display:none}}
-@container (max-width:140px){.hat-l-name,.hat-l-line .hat-l-secondary,.hat-l[data-variant=button] .hat-l-actions,.hat-l[data-variant=tile] .hat-l-actions{display:none}.hat-l-main{gap:6px}}
+@container (max-width:140px){.hat-l-name,.hat-l-line .hat-l-secondary,.hat-l[data-variant=button] .hat-l-actions,.hat-l[data-variant=tile] .hat-l-actions{display:none}.hat-l-main{gap:6px}.hat-l[data-variant=button] .hat-l-icon,.hat-l[data-variant=tile] .hat-l-icon{inline-size:${m.icon}px;block-size:${m.icon}px;--mdc-icon-size:22px}.hat-l[data-variant=button] .hat-l-text,.hat-l[data-variant=tile] .hat-l-text{padding-inline-end:0}.hat-l[data-variant=button] .hat-l-line,.hat-l[data-variant=tile] .hat-l-line{line-height:${m.small}px}}
 @container (max-width:90px){.hat-l-icon{display:none}}`;
 
   function sanitizeSummary(summary = {}) {
@@ -929,6 +1093,9 @@ background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-
     const variant = ['button', 'tile', 'compact'].includes(n.variant) ? n.variant : 'tile';
     const icon = typeof n.icon === 'string' && ICON.test(n.icon) ? n.icon : s.icon;
     const name = typeof n.name === 'string' && n.name ? n.name : s.name;
+    // Dialog title: the card's name, then its title, then the tool's name.
+    const title = (typeof n.title === 'string' || typeof n.title === 'number') ? String(n.title) : '';
+    const dialogName = typeof n.name === 'string' && n.name ? n.name : title || s.name;
     const showIcon = n.show_icon !== false, showName = n.show_name !== false, showState = n.show_state !== false;
     const limit = variant === 'tile' ? 1 : MAX_QUICK_ACTIONS;
     const allowed = Array.isArray(n.quick_actions) ? n.quick_actions : null;
@@ -936,7 +1103,7 @@ background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-
     const spoken = [name, s.value, s.secondary].filter(Boolean).join(', ');
     const style = styleAttr(appearanceVars(n));
     const line = showState && (s.value || s.secondary) ? `<span class="hat-l-line">${s.value ? `<span class="hat-l-value">${esc(s.value)}</span>` : ''}${s.secondary && variant !== 'compact' ? `<span class="hat-l-secondary">${esc(s.secondary)}</span>` : ''}</span>` : '';
-    const main = `<div class="hat-l-main" role="button" tabindex="0" data-hat-open aria-label="${esc(spoken || name || icon)}">`
+    const main = `<div class="hat-l-main" role="button" tabindex="0" data-hat-open data-hat-name="${esc(dialogName)}" aria-label="${esc(spoken || name || icon)}">`
       + (showIcon ? `<span class="hat-l-icon" aria-hidden="true"><ha-icon icon="${esc(icon)}"></ha-icon></span>` : '')
       + `<span class="hat-l-text">${showName && name ? `<span class="hat-l-name">${esc(name)}</span>` : ''}${line}</span></div>`;
     const summaryRow = variant === 'compact' && showState && s.secondary ? `<div class="hat-l-summary">${esc(s.secondary)}</div>` : '';
@@ -1070,9 +1237,9 @@ background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-
   }
 
   return {
-    VARIANTS, METRICS, GRID:copy(GRID), DIALOG_TAG, layoutCss, tileCss:layoutCss,
+    VERSION:LAYOUT_VERSION, VARIANTS, METRICS, BUTTON_METRICS:copy(BUTTON), GRID:copy(GRID), DIALOG_TAG, DIALOG_REVISION, layoutCss, tileCss:layoutCss,
     normalizeCardLayoutConfig, cardGridOptions, cardSize, estimateRows,
-    tapAction, fireTapAction, bindCardActions, fullConfigFor, defineFullCardDialog, openFullCardDialog,
+    tapAction, fireTapAction, bindCardActions, fullConfigFor, showTitle, displayNameFor, defineFullCardDialog, openFullCardDialog, tabbableElements, tabTrapTarget, returnTarget,
     appearanceVars, renderSummary, renderCardSummary, tileMarkup,
     editorSchema, editorLabels, configForm, mergeEditorValue, registerCardOnce,
   };
@@ -1983,6 +2150,155 @@ button:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,s
 :host([data-responsive-tabs-observed]) .ht-tab-picker:not([hidden]) { display:flex;flex-direction:column; }
 `;
 
+// ===== Tab rows (5.4.1) =====
+// When the tabs do not fit on one line (a phone or a narrow Sections column),
+// they wrap into even rows instead of leaving one tab alone on the second row:
+// five tabs as 3 + 2, four as 2 + 2. Below 280 px the tab picker takes over.
+const YC_TAB_ROWS_CSS = `
+/* 5.4.1 tab rows */
+@container ha-tools-card (280px <= width < 600px) {
+  :host .tabs:not([hidden]), :host([data-responsive-tabs-observed]) .tabs:not([hidden]) { display:grid !important; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:stretch; }
+  :host .tabs:has(> .tab-btn:nth-child(4):last-child), :host .tabs:has(> .tab-btn:nth-child(2):last-child) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  :host .tabs:has(> .tab-btn:only-child) { grid-template-columns:minmax(0,1fr); }
+  :host .tabs > .tab-btn { min-width:0 !important; padding-inline:4px !important; justify-content:center; text-align:center; }
+}
+/* end 5.4.1 tab rows */`;
+
+// ===== Migration notices (5.4.1) =====
+// For active administrators only; household members never see either notice.
+// Without the integration (hass.config.components lacks ha_yaml_checker) the
+// card-only notice points to the README steps. With it, the double-load notice
+// shows only while a copy of the card still loads from outside the
+// integration: a Dashboard (HACS plugin) resource under /hacsfiles or
+// /local/community, a manual /local copy, or a wrapper module that loads one.
+// The integration serves its own copy at /ha_yaml_checker/ha-yaml-checker.js.
+// Loaded scripts and the browser's resource timing entries are read; no
+// request is made. 5.4.0 showed a HACS move notice to every administrator and
+// could not be closed (no key), so both keys start at v1.
+const YC_MIGRATION_KEY = 'ha-yaml-checker-migration-notice-v1-dismissed';
+const YC_CARD_ONLY_KEY = 'ha-yaml-checker-card-only-notice-v1-dismissed';
+const YC_CARD_FILE = 'ha-yaml-checker.js';
+const YC_OWN_CARD_PATH = '/ha_yaml_checker/' + YC_CARD_FILE;
+const YC_README_MIGRATE_EN = 'https://github.com/MacSiem/ha-yaml-checker#migrating-from-the-dashboard-card-only-install--no-downtime';
+const YC_README_MIGRATE_PL = 'https://github.com/MacSiem/ha-yaml-checker#migracja-z-instalacji-dashboard-sama-karta--bez-przerwy';
+function ycNoticeDismissed(key) { try { return localStorage.getItem(key) === '1'; } catch (_) { return false; } }
+// Returns the path of the first copy loaded from outside the integration, or ''.
+function ycForeignCardCopy(doc) {
+  const urls = [];
+  try { for (const script of doc.querySelectorAll('script[src]')) urls.push(script.src); } catch (_) {}
+  try { for (const entry of doc.defaultView.performance.getEntriesByType('resource')) urls.push(entry.name); } catch (_) {}
+  for (const url of urls) {
+    let path = '';
+    try { path = decodeURIComponent(new URL(url, doc.baseURI).pathname); } catch (_) { continue; }
+    if (path.split('/').pop() === YC_CARD_FILE && path !== YC_OWN_CARD_PATH) return path;
+  }
+  return '';
+}
+function ycNoticeBox(kind, text, label) {
+  // The close button sits in the top corner; the text keeps clear of it.
+  return `<div class="migration-notice" data-notice="${kind}" role="status" style="position:relative;padding:12px 16px;padding-inline-end:52px;margin:0 0 12px;border-radius:8px;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222);font-size:13px;line-height:1.5">${text}<button type="button" class="migration-dismiss" data-notice="${kind}" aria-label="${label}" style="position:absolute;top:2px;inset-inline-end:2px;min-width:44px;min-height:44px;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;font:inherit;font-size:20px;line-height:1;cursor:pointer">×</button></div>`;
+}
+// A link inside running text: inline, exempt from the 44 px control size so the lines keep their spacing.
+function ycNoticeLink(href, text, external) {
+  return `<a class="migration-link" href="${href}"${external ? ' target="_blank" rel="noopener noreferrer"' : ''} style="display:inline;min-height:0 !important;min-width:0 !important;color:var(--primary-color,#03a9f4)">${text}</a>`;
+}
+function ycMigrationNotice(card) {
+  const hass = card._hass;
+  if (hass?.user?.is_admin !== true || hass.user.is_active === false) return '';
+  const pl = card._lang === 'pl';
+  const components = hass.config?.components;
+  if (Array.isArray(components) && !components.includes(YC_DOMAIN)) {
+    if (card._cardOnlyDismissed || ycNoticeDismissed(YC_CARD_ONLY_KEY)) return '';
+    const link = ycNoticeLink(pl ? YC_README_MIGRATE_PL : YC_README_MIGRATE_EN, pl ? 'Migracja z instalacji Dashboard bez przerwy' : 'Migrating from the Dashboard install with no downtime', true);
+    const text = pl
+      ? `Integracja YAML Checker nie jest zainstalowana – HACS zainstalował tylko kartę. Karta działa dalej; kroki są w README: „${link}”.`
+      : `The YAML Checker integration is not installed – HACS installed only the card. The card keeps working; see “${link}” in the README.`;
+    return ycNoticeBox('card-only', text, pl ? 'Ukryj informację o instalacji' : 'Dismiss installation notice');
+  }
+  // Only with the integration installed: it serves the card itself, so a second copy is the one to switch.
+  if (!Array.isArray(components) || card._migrationDismissed || ycNoticeDismissed(YC_MIGRATION_KEY)) return '';
+  const path = ycForeignCardCopy(card.ownerDocument || document);
+  if (!path) return '';
+  const code = `<code style="overflow-wrap:anywhere">${_esc(path)}</code>`;
+  const repairs = ycNoticeLink('/config/repairs', pl ? 'Ustawienia → Naprawy' : 'Settings → Repairs', false);
+  const text = pl
+    ? `Karta YAML Checker ładuje się też z ${code}. Otwórz ${repairs} i wybierz „Przełącz zasób YAML Checker” – karty działają dalej. Potem usuń wpis Dashboard w HACS.`
+    : `The YAML Checker card also loads from ${code}. Open ${repairs} and select “Switch the YAML Checker resource” – your cards keep working. Then remove the Dashboard entry in HACS.`;
+  return ycNoticeBox('double-load', text, pl ? 'Ukryj informację o migracji' : 'Dismiss migration notice');
+}
+function ycBindMigrationNotice(card) {
+  card.shadowRoot.querySelector('.migration-dismiss')?.addEventListener('click', event => {
+    const cardOnly = event.currentTarget.dataset.notice === 'card-only';
+    if (cardOnly) card._cardOnlyDismissed = true; else card._migrationDismissed = true;
+    try { localStorage.setItem(cardOnly ? YC_CARD_ONLY_KEY : YC_MIGRATION_KEY, '1'); } catch (_) {}
+    card.shadowRoot.querySelector('.migration-notice')?.remove();
+  });
+}
+
+// ===== Last file scan (5.4.1) =====
+// The full card shows the integration's last scan result (the same summary as
+// the small sizes: "No errors · 54 files · checked 03:17") before a new scan
+// is run here. Entity states only; nothing without the integration's entities.
+function ycLastScanText(hass) {
+  if (!hass?.states || ycSummaryData(hass).source !== 'entities') return '';
+  const summary = ycSummary(hass);
+  if (summary.state === 'idle' && !summary.parts.length) return '';
+  return [summary.value, summary.secondary].filter(Boolean).join(' · ');
+}
+function ycLastScanLine(hass, language) {
+  const text = ycLastScanText(hass);
+  if (!text) return '';
+  const label = language === 'pl' ? 'Ostatni skan plików' : 'Last file scan';
+  const state = ycSummary(hass).state;
+  return `<div class="yc-last-scan" data-yc-last-scan data-state="${state}" role="status" style="margin:0 0 12px;font-size:13px;line-height:1.5;color:var(--secondary-text-color,#64748b);overflow-wrap:anywhere"><strong style="font-weight:600;color:var(--primary-text-color,inherit)">${label}:</strong> <span data-yc-last-scan-text>${_esc(text)}</span></div>`;
+}
+
+// HA_PANEL_TOOLBAR_START
+// HA Tools panel toolbar 1.0.0: self-contained, no dependencies; copy as is.
+// A sidebar panel registered with panel_custom (embed_iframe: false) receives
+// hass, narrow and panel from Home Assistant but no header of its own. On a
+// phone (narrow) or with the sidebar hidden, Home Assistant's own panels show
+// a toolbar with ha-menu-button and the title; this adds the same toolbar and
+// leaves the wide layout untouched. Usage in the panel element:
+//   this._toolbar = createPanelToolbar();
+//   set panel(v) / set narrow(v) / set hass(v): store the value, then sync;
+//   after every render that replaces the shadow root's content: sync again.
+//   sync: this._toolbar.sync(this.shadowRoot, { hass, narrow, panel, title })
+// Cards (no panel property) never get a toolbar.
+const createPanelToolbar = () => {
+  const CSS = '.hat-panel-toolbar{display:flex;align-items:center;box-sizing:border-box;' +
+    'height:calc(var(--header-height,56px) + var(--safe-area-inset-top,0px));padding:var(--safe-area-inset-top,0px) 12px 0;' +
+    'position:sticky;top:0;z-index:4;font-size:20px;font-weight:400;' +
+    'background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,var(--text-primary-color,#fff));' +
+    'border-bottom:var(--app-header-border-bottom,none)}' +
+    '.hat-panel-toolbar .hat-panel-title{margin-inline-start:24px;flex:1;min-width:0;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}';
+  let bar = null, menu = null, heading = null;
+  return {
+    sync(root, { hass, narrow, panel, title } = {}) {
+      const wanted = !!root && !!panel && !!hass && (narrow === true || hass.dockedSidebar === 'always_hidden');
+      if (!wanted) { if (bar?.parentNode) bar.remove(); return false; }
+      if (!bar) {
+        const doc = root.ownerDocument || document;
+        bar = doc.createElement('div');
+        bar.className = 'hat-panel-toolbar';
+        const style = doc.createElement('style');
+        style.textContent = CSS;
+        menu = doc.createElement('ha-menu-button');
+        heading = doc.createElement('div');
+        heading.className = 'hat-panel-title';
+        bar.append(style, menu, heading);
+      }
+      menu.hass = hass;
+      menu.narrow = narrow === true;
+      const text = String(title || panel.title || '');
+      if (heading.textContent !== text) heading.textContent = text;
+      if (root.firstChild !== bar) root.prepend(bar);
+      return true;
+    },
+  };
+};
+// HA_PANEL_TOOLBAR_END
+
 class HAYamlChecker extends HTMLElement {
   static getConfigElement() { return document.createElement('ha-yaml-checker-editor'); }
   static getStubConfig() { return { type: 'custom:ha-yaml-checker', title: 'YAML Checker' }; }
@@ -2211,7 +2527,25 @@ class HAYamlChecker extends HTMLElement {
       }
       // _render keeps drafts, focus, selection, open details and inner scroll.
       this._render();
+    } else {
+      this._updateLastScan();
     }
+    this._syncPanelToolbar();
+  }
+
+  // Entity state pushes update only the last-scan line, in place; the card is
+  // rendered again only when the line appears or disappears.
+  _updateLastScan() {
+    const root = this.shadowRoot;
+    if (!root.querySelector('.card')) return;
+    const text = ycLastScanText(this._hass);
+    const node = root.querySelector('[data-yc-last-scan]');
+    if (!text) { node?.remove(); return; }
+    if (!node) { this._render(); return; }
+    const state = ycSummary(this._hass).state;
+    if (node.dataset.state !== state) node.dataset.state = state;
+    const span = node.querySelector('[data-yc-last-scan-text]');
+    if (span && span.textContent !== text) span.textContent = text;
   }
 
   _applyTheme(hass) {
@@ -2491,8 +2825,12 @@ class HAYamlChecker extends HTMLElement {
   _visibleTabs() { return this._layout?.tabs || YC_TABS; }
   _guideVisible() { return this._visibleTabs().includes('common-issues') && this._layout?.show_help !== false; }
   // Only adds rules for options introduced in 5.4, so 5.3 configurations render unchanged.
+  // 5.4.1: card layout show_title: false (set by the full-card window, whose
+  // header carries the title) and the sidebar panel's toolbar on a phone hide
+  // only the card's own title; its actions and version stay.
   _optionCss() {
-    return this._layout?.show_header === false ? '\n.card-header .card-title-icon, .card-header h2, .card-header .version-badge { display:none; }' : '';
+    if (this._layout?.show_header === false) return '\n.card-header .card-title-icon, .card-header h2, .card-header .version-badge { display:none; }';
+    return YC_LAYOUT_API.showTitle(this._raw) ? '' : '\n.card-header .card-title-icon, .card-header h2 { display:none; }';
   }
 
   // Full card -> small summary while connected: the same teardown as a real
@@ -3501,12 +3839,38 @@ ${this._css()}
         }
 
 ${_RESPONSIVE_CONTROL_CSS}
-:host .tabs.compact-hidden, :host .ht-tab-picker.compact-hidden { display:none !important; }${this._optionCss()}
+:host .tabs.compact-hidden, :host .ht-tab-picker.compact-hidden { display:none !important; }${this._optionCss()}${YC_TAB_ROWS_CSS}
 </style>${this._html()}`
     this._attachEvents();
     _bindResponsiveTabs(this, tabFocus);
     _restoreViewState(this.shadowRoot, view, !tabFocus);
+    this._syncPanelToolbar();
   }
+
+  // Sidebar panel only (Home Assistant sets panel and narrow on a panel_custom
+  // element; cards get neither): on a phone or with the sidebar hidden the
+  // panel gets Home Assistant's toolbar with the menu button and the title,
+  // and the card's own title is hidden under it, so the title shows once.
+  _syncPanelToolbar() {
+    if (!this._panel && !this._panelToolbar) return;
+    if (!this._panelToolbar) this._panelToolbar = createPanelToolbar();
+    const own = String(this._panel?.title || '').trim();
+    // The tool's name is the same in English and Polish; a sidebar title the user chose themselves is kept.
+    const title = own && own.toLowerCase() !== 'yaml checker' ? own : YC_WORDS[this._lang === 'pl' ? 'pl' : 'en'].name;
+    const shown = this._panelToolbar.sync(this.shadowRoot, { hass: this._hass, narrow: this._narrow, panel: this._panel, title });
+    this._panelToolbarShown = shown;
+    const bar = shown ? this.shadowRoot.firstElementChild : null;
+    if (bar?.classList.contains('hat-panel-toolbar') && !bar.querySelector('style[data-yc-panel-title]')) {
+      const style = this.ownerDocument.createElement('style');
+      style.setAttribute('data-yc-panel-title', '');
+      style.textContent = '.hat-panel-toolbar ~ .card .card-header .card-title-icon,.hat-panel-toolbar ~ .card .card-header h2{display:none}';
+      bar.append(style);
+    }
+  }
+  set panel(panel) { this._panel = panel || null; this._syncPanelToolbar(); }
+  get panel() { return this._panel || null; }
+  set narrow(narrow) { this._narrow = narrow === true; this._syncPanelToolbar(); }
+  get narrow() { return this._narrow === true; }
   _html() {
     return `
       <div class="card">
@@ -3517,7 +3881,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           <button type="button" id="btn-export-report" ${this._legacyCompactView() ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:break-word">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
           <button type="button" id="btn-guide" class="btn btn-secondary" ${this._legacyCompactView() || !this._guideVisible() ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>
-        ${this._hass?.user?.is_admin === true ? `<div class="info-box" role="status" data-migration-notice>${this._lang === 'pl' ? 'YAML Checker przejdzie w domyślnym katalogu HACS z kategorii Dashboard do Integration. Zachowaj obecną kartę i zasób, aż sprawdzisz działanie integracji i nowej karty zgodnie z instrukcją.' : 'YAML Checker will move from Dashboard to Integration in the default HACS catalog. Keep the existing card and resource until you have verified the integration and new card using the instructions.'} <a href="https://github.com/MacSiem/ha-yaml-checker#installation" target="_blank" rel="noopener noreferrer">${this._lang === 'pl' ? 'Instrukcja migracji' : 'Migration instructions'}</a></div>` : ''}
+        ${ycMigrationNotice(this)}${ycLastScanLine(this._hass, this._lang)}
         <div class="tabs ${this._legacyCompactView() ? 'compact-hidden' : ''}" id="tabs" role="tablist">
           ${['config-check','entity-validator','file-scanner','paste-validate','template-tester'].filter(t => this._visibleTabs().includes(t)).map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{
@@ -4029,6 +4393,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     this.shadowRoot.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => this._updateTab(btn.dataset.tab));
     });
+    ycBindMigrationNotice(this);
     this._attachEventListeners();
   }
 

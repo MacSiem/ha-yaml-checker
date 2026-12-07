@@ -23,10 +23,10 @@
       "transform": "strip Node-only footer"
     },
     "shared/ha-tools-card-layout.js": {
-      "sourceSha256": "63c748d9cce9dd07af85b92c508cb720ab616bd8aff2348e3fa59c0c72299617",
-      "runtimeSha256": "6e109a33b956eca01c91072254e2317d6fdbc5d083a4ea64be9670eb34350902",
-      "origin": "ha-tools-shared/shared/ha-tools-card-layout.js@b75c925d1bf3f26bedf04d46d859b155672b0721",
-      "version": "1.0.0",
+      "sourceSha256": "23dc9e1be8262e1f655f74cdb2d1e1de19738d269f8810832cf1f5a31af2a9a5",
+      "runtimeSha256": "b968ed659737f00fc48e51dd609859177daf48ab993b57a3f5ccce633ba08fca",
+      "origin": "ha-tools-shared/shared/ha-tools-card-layout.js@d057bff4627a1e2321688135ea217b82d40c451b",
+      "version": "1.0.3",
       "transform": "strip Node-only footer"
     }
   }

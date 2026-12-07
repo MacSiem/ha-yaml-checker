@@ -119,15 +119,28 @@ test('button, tile, compact and full grids come from the layout module', t => {
 
 // Golden render of origin/main 5add87b (5.3.0 plus a test-only fix). CI checks
 // out without history, so the baseline is a fixture written by
-// scripts/write-legacy-golden.cjs. The only accepted difference is the
-// version badge.
+// scripts/write-legacy-golden.cjs. The accepted differences are the version
+// badge and, from 5.4.1, the HACS move notice: it no longer shows to every
+// administrator, only while a second copy of the card loads (not in these
+// renders, which have the integration and no other copy).
 const LEGACY_GOLDEN = resolve(__dirname, 'fixtures/yaml-checker-5.3.0-full.json');
+const OLD_MOVE_NOTICE = /<div class="info-box" role="status" data-migration-notice="">YAML Checker (?:will move|przejdzie) [^<]*<a href="https:\/\/github\.com\/MacSiem\/ha-yaml-checker#installation" target="_blank" rel="noopener noreferrer">[^<]*<\/a><\/div>/g;
 test('legacy full card renders byte for byte like 5.3.0 without variant', async () => {
   const golden = JSON.parse(readFileSync(LEGACY_GOLDEN, 'utf8'));
+  let removed = 0;
+  for (const item of Object.values(golden.cases)) {
+    item.body = item.body.replace(OLD_MOVE_NOTICE, () => { removed++; return ''; });
+  }
+  assert.equal(removed, 9, 'the old notice was in every administrator case and nowhere else');
+  assert.doesNotMatch(golden.cases['member-en-files'].body, /data-migration-notice/);
   const version = JSON.parse(readFileSync(resolve(ROOT, 'custom_components/ha_yaml_checker/manifest.json'), 'utf8')).version;
   const current = await renderAll(source);
   assert.deepEqual(Object.keys(current), Object.keys(golden.cases));
   for (const [name, item] of Object.entries(current)) {
+    // 5.4.1: even tab rows on narrow cards, appended at the end of the stylesheet.
+    const rows = item.html.match(/\n\/\* 5\.4\.1 tab rows \*\/[\s\S]*?\/\* end 5\.4\.1 tab rows \*\//g) || [];
+    assert.equal(rows.length, 1, `${name}: one tab-rows block`);
+    item.html = item.html.replace(rows[0], '');
     const badge = `<span class="version-badge">v${version}</span>`;
     assert.equal(item.html.split(badge).length, 2, `${name}: one version badge`);
     assert.equal(item.html.replace(badge, '<span class="version-badge">v5.3.0</span>'), golden.style + golden.cases[name].body, name);
