@@ -118,8 +118,9 @@ test('configuration editor keeps unrecognized settings when its title changes',a
     editor.setConfig({title:'Synthetic',language:'en',show_support:false,unknown_setting:{keep:'synthetic'}});
     f.dom.window.document.body.append(editor);let changed;
     editor.addEventListener('config-changed',event=>{changed=event.detail.config;});
-    const root=editor.shadowRoot||editor,input=root.getElementById?root.getElementById("cf_title"):root.querySelector('#'+"cf_title");
-    input.value='Synthetic revised';input.dispatchEvent(new f.dom.window.Event('input',{bubbles:true}));
+    // 5.4.0: Home Assistant's own ha-form; value-changed is what it fires.
+    const form=editor.shadowRoot.querySelector('ha-form');
+    form.dispatchEvent(new f.dom.window.CustomEvent('value-changed',{detail:{value:{...form.data,title:'Synthetic revised'}}}));
     assert.equal(changed.title,'Synthetic revised');assert.equal(changed.show_support,false);assert.equal(changed.unknown_setting.keep,'synthetic');
     f.card.remove();assert.equal(f.observers.some(o=>o.targets.has(f.card)),false,'observer cleaned on detach');
   }finally{f.dom.window.close();}

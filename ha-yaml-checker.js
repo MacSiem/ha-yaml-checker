@@ -1085,6 +1085,211 @@ const haToolsPersistence = { _cache: {}, _hass: null, setHass(h) { this._hass = 
 // -- HA Tools Escape helper (fallback) --
 const _esc = ((s) => String(s == null ? '' : s).replace(/[&<>"\']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
 
+// ===== Card sizes (5.4.0) =====
+// button / tile / compact / full from the shared layout module. Without
+// `variant` the full card renders exactly as in 5.3; `compact: true` without
+// a size keeps the 5.3 Config-check-only card.
+const YC_LAYOUT_API = createCardLayoutV1();
+const YC_TAG = 'ha-yaml-checker';
+const YC_DOMAIN = 'ha_yaml_checker';
+const YC_TABS = ['config-check', 'entity-validator', 'file-scanner', 'paste-validate', 'template-tester', 'common-issues'];
+const YC_FULL_GRID = { columns: 12, min_rows: 3, min_columns: 6 };
+const YC_SMALL_VARIANTS = ['button', 'tile', 'compact'];
+const YC_LAYOUT = {
+  tabs: YC_TABS, defaultTab: 'config-check',
+  tabLabels: { 'config-check': { en: 'Config check', pl: 'Konfiguracja' }, 'entity-validator': { en: 'Entities', pl: 'Encje' },
+    'file-scanner': { en: 'Files', pl: 'Pliki' }, 'paste-validate': { en: 'Paste', pl: 'Wklej' },
+    'template-tester': { en: 'Template', pl: 'Szablon' }, 'common-issues': { en: 'Guide', pl: 'Poradnik' } },
+  quickActions: [{ id: 'check', label: { en: 'Check now', pl: 'Sprawdź teraz' }, default: true }],
+  // Keys read before 5.4 keep their tolerant handling and never throw.
+  lenientKeys: ['title', 'default_tab', 'compact', 'show_support'],
+  legacyCompact: { grid: { ...YC_FULL_GRID }, cardSize: 8 },
+  fullGrid: YC_FULL_GRID, fullCardSize: 8, compactCardSize: 3,
+  summary: hass => ycSummary(hass),
+};
+const YC_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,inherit))}
+[data-yc-small]{block-size:100%}
+.hat-l-line.yc-line{display:flex;align-items:baseline}
+.yc-line .hat-l-value{flex:0 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.yc-parts{display:flex;flex-wrap:wrap;align-content:flex-start;overflow:hidden;min-inline-size:0}
+.hat-l-line .yc-parts{flex:1 1 0;block-size:16px}
+.hat-l-summary.yc-parts{block-size:20px}
+.hat-l-line .hat-l-secondary.yc-parts::before{content:none}
+.yc-part{flex:0 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hat-l-line .yc-part::before,.yc-part+.yc-part::before{content:"·";padding-inline:.35em}
+.yc-part[data-kind=error]{color:var(--error-color);font-weight:600}
+.yc-part[data-kind=warn]{color:var(--warning-color);font-weight:600}
+.yc-v-short{display:none;align-items:center;gap:2px;font-weight:600;color:var(--hat-l-state);--mdc-icon-size:16px}
+.hat-l[data-state=idle] .yc-v-short{color:var(--primary-text-color)}
+.yc-v-short ha-icon{display:none;color:var(--hat-l-state)}
+@container (max-width:140px){.hat-l-line .hat-l-value{display:none}.yc-v-short{display:inline-flex}}
+@container (max-width:90px){.yc-v-short ha-icon{display:inline-flex}}`;
+const ycLanguage = hass => String(hass?.language || hass?.locale?.language || '').startsWith('pl') ? 'pl' : 'en';
+const ycCount = state => {
+  if (!state || typeof state.state !== 'string' || !/^\d+$/.test(state.state)) return null;
+  const value = Number(state.state);
+  return Number.isSafeInteger(value) ? value : null;
+};
+const ycCountValue = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const ycIsoTime = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value)) ? value : null;
+
+// YAML Checker entities, found by platform and translation_key (never by
+// entity_id, which follows the user's language). Cached per registry object.
+const YC_ENTITY_KEYS = {
+  errors: ['sensor', 'issues_found'], warnings: ['sensor', 'warnings'], files: ['sensor', 'files_scanned'],
+  lastChecked: ['sensor', 'last_checked'], problem: ['binary_sensor', 'configuration_problem'],
+};
+const ycEntityIndex = new WeakMap();
+function ycEntities(hass) {
+  const registry = hass?.entities;
+  if (!registry || typeof registry !== 'object') return null;
+  let index = ycEntityIndex.get(registry);
+  if (!index) {
+    const own = Object.values(registry).filter(item => item && item.platform === YC_DOMAIN && typeof item.entity_id === 'string');
+    index = {};
+    for (const [name, [domain, key]] of Object.entries(YC_ENTITY_KEYS)) {
+      index[name] = own.find(item => item.translation_key === key && item.entity_id.startsWith(domain + '.'))?.entity_id || null;
+    }
+    ycEntityIndex.set(registry, index);
+  }
+  return index;
+}
+
+// What every household member can read: the integration's entities only.
+// Never a WebSocket call. errors = files with a YAML syntax error; warnings =
+// files the scan could not check; files = files whose syntax was checked;
+// includes = !include references the scan counted but did not open.
+function ycSummaryData(hass) {
+  const states = hass?.states || {};
+  const index = ycEntities(hass);
+  if (!index || !(index.errors || index.problem)) return { source: 'none' };
+  const read = id => id ? ycCount(states[id]) : null;
+  // 5.3 kept warnings and the file count as attributes of the issue sensor.
+  const legacy = (index.errors && states[index.errors]?.attributes) || {};
+  const problem = index.problem ? states[index.problem]?.state : undefined;
+  const files = index.files ? states[index.files] : null;
+  return { source: 'entities', errors: read(index.errors),
+    warnings: index.warnings && states[index.warnings] ? read(index.warnings) : ycCountValue(legacy.warnings),
+    files: files ? ycCount(files) : ycCountValue(legacy.files_scanned),
+    includes: ycCountValue(files?.attributes?.includes_not_checked),
+    problem: problem === 'on' ? true : problem === 'off' ? false : null,
+    checked: index.lastChecked ? ycIsoTime(states[index.lastChecked]?.state) : null };
+}
+function ycPlural(count, pl, forms) {
+  if (!pl) return `${count} ${count === 1 ? forms[0] : forms[1]}`;
+  const few = count % 10 >= 2 && count % 10 <= 4 && !(count % 100 >= 12 && count % 100 <= 14);
+  return `${count} ${count === 1 ? forms[0] : few ? forms[1] : forms[2]}`;
+}
+// Time of the last scan in the user's HA time settings; a date is added when
+// it is more than 20 hours away.
+function ycClock(hass, stamp, now = Date.now()) {
+  const date = new Date(stamp);
+  if (!Number.isFinite(date.getTime())) return '';
+  const options = { hour: '2-digit', minute: '2-digit' };
+  const format = hass?.locale?.time_format;
+  if (format === '12') options.hourCycle = 'h12';
+  else if (format === '24') options.hourCycle = 'h23';
+  if (Math.abs(now - date.getTime()) > 20 * 3600000) { options.day = 'numeric'; options.month = 'short'; }
+  const zone = hass?.locale?.time_zone === 'local' ? null : hass?.config?.time_zone;
+  const language = hass?.locale?.language || hass?.language || 'en';
+  for (const attempt of [{ ...options, ...(zone ? { timeZone: zone } : {}) }, options]) {
+    try { return new Intl.DateTimeFormat(language, attempt).format(date); } catch (_) { /* next attempt */ }
+  }
+  return '';
+}
+const YC_WORDS = {
+  en: { name: 'YAML Checker', loading: 'Loading…', notSetUp: 'Not set up', notSetUpSpoken: 'the YAML Checker integration is not set up',
+    notChecked: 'Not checked yet', notCheckedSpoken: 'no file scan yet', noData: 'No data', noDataSpoken: 'scan result not available',
+    noErrors: 'No errors', noErrorsSpoken: 'no YAML syntax errors',
+    errors: n => ycPlural(n, false, ['error', 'errors']), errorsSpoken: n => ycPlural(n, false, ['file with a YAML syntax error', 'files with a YAML syntax error']),
+    problem: 'syntax error',
+    warnings: n => ycPlural(n, false, ['warning', 'warnings']), warningsSpoken: n => ycPlural(n, false, ['file could not be checked', 'files could not be checked']),
+    files: n => ycPlural(n, false, ['file', 'files']), filesSpoken: n => `${ycPlural(n, false, ['file', 'files'])} checked`,
+    includes: n => `${n} !include not checked`, includesSpoken: n => `${ycPlural(n, false, ['!include reference', '!include references'])} not opened`,
+    checked: 'checked' },
+  pl: { name: 'YAML Checker', loading: 'Wczytywanie…', notSetUp: 'Nieskonfigurowane', notSetUpSpoken: 'integracja YAML Checker nie jest skonfigurowana',
+    notChecked: 'Jeszcze nie sprawdzono', notCheckedSpoken: 'jeszcze nie skanowano plików', noData: 'Brak danych', noDataSpoken: 'wynik skanu jest niedostępny',
+    noErrors: 'Bez błędów', noErrorsSpoken: 'bez błędów składni YAML',
+    errors: n => ycPlural(n, true, ['błąd', 'błędy', 'błędów']), errorsSpoken: n => `${ycPlural(n, true, ['plik', 'pliki', 'plików'])} z błędem składni YAML`,
+    problem: 'błąd składni',
+    warnings: n => ycPlural(n, true, ['ostrzeżenie', 'ostrzeżenia', 'ostrzeżeń']), warningsSpoken: n => `${ycPlural(n, true, ['plik', 'pliki', 'plików'])} bez sprawdzenia`,
+    files: n => ycPlural(n, true, ['plik', 'pliki', 'plików']), filesSpoken: n => `sprawdzono ${ycPlural(n, true, ['plik', 'pliki', 'plików'])}`,
+    includes: n => `${n} !include bez sprawdzenia`, includesSpoken: n => `${ycPlural(n, true, ['odwołanie', 'odwołania', 'odwołań'])} !include nieotwarte`,
+    checked: 'sprawdzono' },
+};
+// One summary for the button, tile and compact sizes. The value is the number
+// of files with a YAML syntax error, the only reason for red. Files the scan
+// could not check are warnings: a separate amber part, never added to the
+// errors. The number of checked files, the !include references the scan did
+// not open and the time of the scan are information. `detail` is the full
+// breakdown (aria-label and tooltip); `short` is the narrow (<=140 px) value:
+// the tool icon in the state colour and the number.
+function ycSummary(hass, options = {}) {
+  const w = YC_WORDS[ycLanguage(hass)];
+  const name = w.name;
+  const actions = Array.isArray(options.actions) ? options.actions : [];
+  const idleIcon = 'mdi:file-code-outline';
+  if (!hass?.states) return { icon: idleIcon, name, value: w.loading, secondary: '', parts: [], state: 'idle', actions: [], detail: w.loading, short: { text: '…', icon: idleIcon } };
+  const data = ycSummaryData(hass);
+  if (data.source === 'none') {
+    return { icon: idleIcon, name, value: w.notSetUp, secondary: '', parts: [], state: 'idle', actions, detail: w.notSetUpSpoken, short: { text: '—', icon: idleIcon } };
+  }
+  const { errors, warnings, files, includes } = data;
+  const failing = errors !== null ? errors > 0 : data.problem === true;
+  const clock = data.checked ? ycClock(hass, data.checked) : '';
+  if (errors === null && data.problem === null && !clock) {
+    // Unknown until the first scan (or unavailable): nothing is claimed.
+    const unknown = !data.checked && data.files === null;
+    return { icon: idleIcon, name, value: unknown ? w.notChecked : w.noData, secondary: '', parts: [], state: 'idle', actions,
+      detail: unknown ? w.notCheckedSpoken : w.noDataSpoken, short: { text: '—', icon: idleIcon } };
+  }
+  const value = errors !== null ? (errors > 0 ? w.errors(errors) : w.noErrors) : failing ? w.problem : w.noData;
+  const parts = [], spoken = [errors !== null ? (errors > 0 ? w.errorsSpoken(errors) : w.noErrorsSpoken) : failing ? w.problem : w.noDataSpoken];
+  if (warnings > 0) { parts.push({ kind: 'warn', text: w.warnings(warnings) }); spoken.push(w.warningsSpoken(warnings)); }
+  if (files !== null) { parts.push({ kind: 'info', text: w.files(files) }); spoken.push(w.filesSpoken(files)); }
+  // Honest scope: included files (packages too) are counted, never opened.
+  if (includes > 0) { parts.push({ kind: 'info', text: w.includes(includes) }); spoken.push(w.includesSpoken(includes)); }
+  if (clock) { parts.push({ kind: 'info', text: `${w.checked} ${clock}` }); spoken.push(`${w.checked} ${clock}`); }
+  const state = failing ? 'error' : warnings > 0 ? 'warn' : errors === 0 ? 'ok' : 'idle';
+  const icon = state === 'error' ? 'mdi:file-alert-outline' : state === 'warn' ? 'mdi:file-question-outline' : state === 'ok' ? 'mdi:file-check-outline' : idleIcon;
+  // Narrow cards show the number the state is about: errors, or warnings when
+  // only warnings are left; never a sum of the two.
+  const shortNumber = state === 'warn' ? warnings : errors;
+  const short = { text: shortNumber !== null ? String(shortNumber) : '—', icon };
+  return { icon, name, value, secondary: parts.map(part => part.text).join(' · '), parts, state, actions, detail: spoken.join(', '), short };
+}
+// Decorates the module's summary markup: the full breakdown as aria-label and
+// tooltip, the secondary parts as separate items (a part that does not fit is
+// dropped whole, from the right) and the narrow value.
+function ycDecorateSmall(host, summary, name) {
+  const open = host.querySelector('[data-hat-open]');
+  const label = `${name || summary.name}: ${summary.detail}`;
+  if (open) { open.setAttribute('aria-label', label); open.setAttribute('title', label); }
+  const doc = host.ownerDocument;
+  const fill = (node, parts) => {
+    if (!node || !parts.length) return;
+    node.classList.add('yc-parts');
+    node.replaceChildren(...parts.map(part => {
+      const span = doc.createElement('span');
+      span.className = 'yc-part'; span.dataset.kind = part.kind; span.textContent = part.text;
+      return span;
+    }));
+  };
+  const line = host.querySelector('.hat-l-line');
+  const secondary = line?.querySelector('.hat-l-secondary');
+  if (secondary) { line.classList.add('yc-line'); fill(secondary, summary.parts); }
+  fill(host.querySelector('.hat-l-summary'), summary.parts);
+  const valueNode = line?.querySelector('.hat-l-value');
+  if (valueNode && summary.short) {
+    const short = doc.createElement('span');
+    short.className = 'yc-v-short';
+    short.setAttribute('aria-hidden', 'true');
+    if (summary.short.icon) { const icon = doc.createElement('ha-icon'); icon.setAttribute('icon', summary.short.icon); short.append(icon); }
+    short.append(doc.createTextNode(summary.short.text));
+    valueNode.after(short);
+  }
+}
+
 /**
  * HA YAML Checker v5.3.0
  * Advanced YAML validator for Home Assistant configuration files.
@@ -1933,6 +2138,15 @@ class HAYamlChecker extends HTMLElement {
     this._connection = hass?.connection;
     this._reportConnected = hass?.connection?.connected !== false && !!hass;
     if (boundary) this._reportConnectionEpoch++;
+    if (this._isSmall()) {
+      // Small sizes read entity states only: no theme reads, no connection
+      // listeners and no request of any kind.
+      if (hass?.language) this._lang = hass.language.startsWith('pl') ? 'pl' : 'en';
+      this._hass = hass;
+      if (this._fullDialog?.isConnected) this._fullDialog.hass = hass; else this._fullDialog = null;
+      if (hass && this.isConnected) this._renderSmall();
+      return;
+    }
     // Theme luminance reads computed CSS. Only a new HA themes object (or a
     // first connection, see connectedCallback) can change it; ordinary state
     // pushes reuse the same themes reference and must not force style reads.
@@ -2196,18 +2410,142 @@ class HAYamlChecker extends HTMLElement {
   }
 
   setConfig(config) {
-    if (JSON.stringify(this._config) === JSON.stringify(config || {})) return;
+    // DB1 keys (variant, tabs, appearance, actions ...) are validated by the
+    // shared layout module and may throw; keys read before 5.4 (title,
+    // default_tab, compact, show_support) never throw.
+    const safeConfig = config && typeof config === 'object' && !Array.isArray(config) ? config : {};
+    const layout = YC_LAYOUT_API.normalizeCardLayoutConfig(safeConfig, YC_LAYOUT);
+    const wasSmall = this._isSmall();
+    this._raw = safeConfig;
+    this._layout = layout;
+    if (this._isSmall()) {
+      // Small sizes read entity states only: the full card's requests,
+      // listeners and observers stop, and the summary replaces its markup.
+      if (!wasSmall) this._leaveFullCard();
+      this._config = safeConfig;
+      if (this._hass && this.isConnected) this._renderSmall();
+      return;
+    }
+    if (wasSmall) this._leaveSmallCard();
+    if (!wasSmall && JSON.stringify(this._config) === JSON.stringify(safeConfig)) return;
     this._invalidateReportSource();
-    this._config = config || {};
-    const tabs = ['config-check','entity-validator','file-scanner','paste-validate','template-tester','common-issues'];
-    const requested = tabs.includes(this._config.default_tab) ? this._config.default_tab : 'config-check';
+    this._config = safeConfig;
+    const tabs = layout.tabs;
+    const requested = tabs.includes(this._config.default_tab) ? this._config.default_tab : layout.default_tab;
     if (this._config.default_tab !== undefined && this._configuredTab !== requested) this._activeTab = requested;
     this._configuredTab = requested;
+    if (!tabs.includes(this._activeTab)) this._activeTab = requested;
+    if (wasSmall) { this._enterFullCard(); return; }
     if (this._hass) this._render();
   }
 
-  getCardSize() { return 8; }
-  getGridOptions() { return { columns: 12, min_rows: 3, min_columns: 6 }; }
+  getCardSize() { return YC_LAYOUT_API.cardSize(this._layout || { variant: null }, YC_LAYOUT); }
+  getGridOptions() { return YC_LAYOUT_API.cardGridOptions(this._layout || { variant: null }, YC_LAYOUT); }
+
+  _isSmall() { return YC_SMALL_VARIANTS.includes(this._layout?.variant); }
+  // 5.3 compact (Config check only) applies only when no size is chosen.
+  _legacyCompactView() { return this._config.compact === true && !this._layout?.variant; }
+  _visibleTabs() { return this._layout?.tabs || YC_TABS; }
+  _guideVisible() { return this._visibleTabs().includes('common-issues') && this._layout?.show_help !== false; }
+  // Only adds rules for options introduced in 5.4, so 5.3 configurations render unchanged.
+  _optionCss() {
+    return this._layout?.show_header === false ? '\n.card-header .card-title-icon, .card-header h2, .card-header .version-badge { display:none; }' : '';
+  }
+
+  // Full card -> small summary while connected: the same teardown as a real
+  // disconnect (requests fenced, listeners and observers stopped), but hass
+  // stays so the summary renders at once.
+  _leaveFullCard() {
+    if (this.isConnected) this._detachFullCard();
+    this._renderedMode = null;
+  }
+
+  _leaveSmallCard() {
+    this._unbindSmall?.(); this._unbindSmall = null;
+    this._lastSmallHtml = null; this._renderedMode = null;
+    if (this._fullDialog?.isConnected) this._fullDialog.close();
+    this._fullDialog = null;
+    this.shadowRoot.replaceChildren();
+  }
+
+  // Small summary -> full card: the full card starts as on a first connection.
+  _enterFullCard() {
+    this._themeApplied = false;
+    if (this.isConnected) this.connectedCallback();
+  }
+
+  // Administrator only, and only through the integration's ha_yaml_checker.scan action.
+  _smallActions() {
+    const hass = this._hass;
+    if (hass?.user?.is_admin !== true || !hass.services?.[YC_DOMAIN]?.scan) return [];
+    const pl = this._lang === 'pl';
+    return [{ id: 'check', label: pl ? 'Sprawdź teraz' : 'Check now', icon: 'mdi:file-search-outline', disabled: !!this._smallScanBusy }];
+  }
+
+  _smallGesture(which) {
+    const descriptor = YC_LAYOUT_API.tapAction(this._layout, which);
+    if (descriptor.kind === 'open-full') {
+      const title = typeof this._raw?.title === 'string' && this._raw.title.trim() ? this._raw.title : 'YAML Checker';
+      this._fullDialog = YC_LAYOUT_API.openFullCardDialog(this, YC_TAG, YC_LAYOUT_API.fullConfigFor(this._raw), { hass: this._hass, title, language: this._lang });
+      return true;
+    }
+    return YC_LAYOUT_API.fireTapAction(this, descriptor, null);
+  }
+
+  _renderSmall() {
+    const root = this.shadowRoot;
+    if (this._renderedMode !== 'small' || !root.querySelector('[data-yc-small]')) {
+      this._unbindSmall?.(); this._unbindSmall = null;
+      root.innerHTML = `<style>${YC_LAYOUT_API.layoutCss}${YC_SMALL_CSS}</style><div data-yc-small></div>`;
+      this._renderedMode = 'small'; this._lastSmallHtml = null;
+    }
+    const host = root.querySelector('[data-yc-small]');
+    const summary = ycSummary(this._hass, { actions: this._smallActions() });
+    const markup = YC_LAYOUT_API.renderSummary(this._layout, summary, _esc);
+    const html = `${markup}\u0000${JSON.stringify([summary.detail, summary.parts, summary.short])}`;
+    if (html === this._lastSmallHtml) return;
+    const active = root.activeElement;
+    const focusAction = active?.dataset?.hatAction || this._smallRefocus || null;
+    const focusOpen = active?.hasAttribute?.('data-hat-open');
+    this._unbindSmall?.();
+    this._lastSmallHtml = html;
+    host.innerHTML = markup;
+    ycDecorateSmall(host, summary, typeof this._layout?.name === 'string' && this._layout.name ? this._layout.name : '');
+    const open = host.querySelector('[data-hat-open]');
+    const gesture = which => YC_LAYOUT_API.tapAction(this._layout, which).kind !== 'none' ? () => this._smallGesture(which) : undefined;
+    this._unbindSmall = open ? YC_LAYOUT_API.bindCardActions(open, { tap: () => this._smallGesture('tap'), hold: gesture('hold'), doubleTap: gesture('double_tap') }) : null;
+    host.querySelectorAll('[data-hat-action]').forEach(button => button.addEventListener('click', event => {
+      event.stopPropagation();
+      if (button.dataset.hatAction === 'check') this._runSmallCheck();
+    }));
+    const action = focusAction ? host.querySelector(`[data-hat-action="${focusAction.replace(/[^a-z0-9_]/g, '')}"]`) : null;
+    // A busy (disabled) action cannot hold focus; it gets it back when enabled.
+    this._smallRefocus = action?.disabled ? focusAction : null;
+    const refocus = action && !action.disabled ? action : focusOpen ? open : null;
+    refocus?.focus({ preventScroll: true });
+  }
+
+  // Check now: asks first, then calls the administrator-only
+  // ha_yaml_checker.scan action. The scan only reads the allowlisted files;
+  // the sensors it updates refresh this surface.
+  async _runSmallCheck() {
+    const hass = this._hass;
+    if (this._smallScanBusy || hass?.user?.is_admin !== true || !hass.services?.[YC_DOMAIN]?.scan) return;
+    const pl = this._lang === 'pl';
+    const question = pl
+      ? 'Sprawdzić teraz składnię plików konfiguracji? Skan tylko czyta pliki z listy (bez secrets.yaml) i aktualizuje sensory YAML Checker.'
+      : 'Check the configuration file syntax now? The scan only reads the listed files (never secrets.yaml) and updates the YAML Checker sensors.';
+    if (!this.ownerDocument.defaultView.confirm(question)) return;
+    this._smallScanBusy = true;
+    this._renderSmall();
+    let ok = false;
+    try { await hass.callService(YC_DOMAIN, 'scan', {}); ok = true; } catch (_) { ok = false; }
+    this._smallScanBusy = false;
+    if (!this.isConnected || !this._isSmall()) return;
+    this._renderSmall();
+    this.dispatchEvent(new CustomEvent('hass-notification', { bubbles: true, composed: true, detail: {
+      message: ok ? (pl ? 'Skan plików zakończony.' : 'File scan finished.') : (pl ? 'Nie udało się uruchomić skanu.' : 'The scan could not run.') } }));
+  }
 
   _sanitize(s) { try { return decodeURIComponent(escape(s)); } catch(e) { return s; } }
 
@@ -2320,6 +2658,10 @@ class HAYamlChecker extends HTMLElement {
   }
 
   connectedCallback() {
+    if (this._isSmall()) {
+      if (this._hass) this._renderSmall();
+      return;
+    }
     if (this._hass) this._applyTheme(this._hass);
     this._listenReportConnection(this._hass?.connection);
     window.addEventListener('offline', this._reportOffline);
@@ -3008,6 +3350,7 @@ class HAYamlChecker extends HTMLElement {
   // ── Render ───────────────────────────────────────────────────────────────
   _render() {
     if (!this._hass) return;
+    if (this._isSmall()) { if (this.isConnected) this._renderSmall(); return; }
     const tabFocus = _rememberTabFocus(this);
     const view = _captureViewState(this.shadowRoot);
     this._exportDialog?.cancel();
@@ -3110,7 +3453,7 @@ ${this._css()}
         }
 
 ${_RESPONSIVE_CONTROL_CSS}
-:host .tabs.compact-hidden, :host .ht-tab-picker.compact-hidden { display:none !important; }
+:host .tabs.compact-hidden, :host .ht-tab-picker.compact-hidden { display:none !important; }${this._optionCss()}
 </style>${this._html()}`
     this._attachEvents();
     _bindResponsiveTabs(this, tabFocus);
@@ -3123,12 +3466,12 @@ ${_RESPONSIVE_CONTROL_CSS}
           <span class="card-title-icon">🔍</span>
           <h2>${this._esc(this._config.title || "YAML Checker")}</h2>
           <span class="version-badge">v5.3.0</span>
-          <button type="button" id="btn-export-report" ${this._config.compact === true ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:break-word">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
-          <button type="button" id="btn-guide" class="btn btn-secondary" ${this._config.compact === true ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
+          <button type="button" id="btn-export-report" ${this._legacyCompactView() ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:break-word">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
+          <button type="button" id="btn-guide" class="btn btn-secondary" ${this._legacyCompactView() || !this._guideVisible() ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>
         ${this._hass?.user?.is_admin === true ? `<div class="info-box" role="status" data-migration-notice>${this._lang === 'pl' ? 'YAML Checker przejdzie w domyślnym katalogu HACS z kategorii Dashboard do Integration. Zachowaj obecną kartę i zasób, aż sprawdzisz działanie integracji i nowej karty zgodnie z instrukcją.' : 'YAML Checker will move from Dashboard to Integration in the default HACS catalog. Keep the existing card and resource until you have verified the integration and new card using the instructions.'} <a href="https://github.com/MacSiem/ha-yaml-checker#installation" target="_blank" rel="noopener noreferrer">${this._lang === 'pl' ? 'Instrukcja migracji' : 'Migration instructions'}</a></div>` : ''}
-        <div class="tabs ${this._config.compact === true ? 'compact-hidden' : ''}" id="tabs" role="tablist">
-          ${['config-check','entity-validator','file-scanner','paste-validate','template-tester'].map(t => `
+        <div class="tabs ${this._legacyCompactView() ? 'compact-hidden' : ''}" id="tabs" role="tablist">
+          ${['config-check','entity-validator','file-scanner','paste-validate','template-tester'].filter(t => this._visibleTabs().includes(t)).map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{
                 'config-check': this._lang === 'pl' ? 'Sprawdzanie konfiguracji' : 'Config Check',
                 'entity-validator': this._lang === 'pl' ? 'Walidator encji' : 'Entity Validator',
@@ -3148,8 +3491,8 @@ ${_RESPONSIVE_CONTROL_CSS}
             </button>
           `).join('')}
         </div>
-        <div id="tab-content">${this._config.compact === true ? this._renderConfigCheck() : this._renderTabContent()}</div>
-        ${this._config.compact !== true && this._hass?.user?.is_admin && this._config?.show_support !== false && !this._supportDismissed() ? `<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline">${this._lang === 'pl' ? 'Opcjonalne wsparcie HA Tools' : 'Optional support for HA Tools'}</a><button type="button" class="support-dismiss" aria-label="${this._lang === 'pl' ? 'Ukryj odnośnik wsparcia' : 'Dismiss support link'}" style="margin-left:auto;padding:2px 6px;min-height:44px;min-width:44px;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button></div>` : ''}
+        <div id="tab-content">${this._legacyCompactView() ? this._renderConfigCheck() : this._renderTabContent()}</div>
+        ${!this._legacyCompactView() && this._hass?.user?.is_admin && this._config?.show_support !== false && !this._supportDismissed() ? `<div class="donate-section" data-source="own-card" style="margin:8px 0 0;padding:4px 0;background:none;border:0;box-shadow:none;min-height:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex-direction:row;justify-content:flex-start;text-align:left"><a href="https://buymeacoffee.com/macsiem" target="_blank" rel="noopener noreferrer" style="font-size:11px;color:var(--secondary-text-color,#64748b);font-weight:400;text-decoration:underline">${this._lang === 'pl' ? 'Opcjonalne wsparcie HA Tools' : 'Optional support for HA Tools'}</a><button type="button" class="support-dismiss" aria-label="${this._lang === 'pl' ? 'Ukryj odnośnik wsparcia' : 'Dismiss support link'}" style="margin-left:auto;padding:2px 6px;min-height:44px;min-width:44px;line-height:1;border:0;background:none;color:var(--secondary-text-color,#64748b);cursor:pointer">×</button></div>` : ''}
       </div>
     `;
   }
@@ -3172,7 +3515,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     const adminHint = this._lang === 'pl' ? 'Sprawdzenie konfiguracji HA wymaga konta administratora.' : 'Checking the Home Assistant configuration requires an administrator account.';
     return `
       <div class="tab-pane active" data-tab="config-check">
-        ${this._config.compact === true ? '' : `<div class="info-box"><span class="info-icon">ℹ️</span><div>${this._t.checkConfigInfo}</div></div>`}
+        ${this._legacyCompactView() ? '' : `<div class="info-box"><span class="info-icon">ℹ️</span><div>${this._t.checkConfigInfo}</div></div>`}
         ${this._checkLoading ? '<div class="loading-wrap"><div class="spinner"></div> ' + this._t.checkingConfig + '</div>' : ''}
         ${!admin ? '<div class="info-box" role="status">' + adminHint + '</div>' : ''}
         ${admin && !this._checkLoading && !r ? '<div class="empty-hint">' + this._t.clickToCheck + '</div>' : ''}
@@ -3519,15 +3862,17 @@ ${_RESPONSIVE_CONTROL_CSS}
   }
 
   _refreshTab(tab) {
-    if (this._activeTab === tab || (this._config.compact === true && tab === 'config-check')) this._updateTab(tab);
+    if (this._activeTab === tab || (this._legacyCompactView() && tab === 'config-check')) this._updateTab(tab);
   }
 
   _updateTab(tab) {
     if (!this.shadowRoot) return;
     const content = this.shadowRoot.getElementById('tab-content');
     if (!content) { this._render(); return; }
+    if (!this._visibleTabs().includes(tab) && !this._legacyCompactView()) return;
     this._activeTab = tab;
-    history.replaceState(null, '', location.pathname + '#' + this._toolId + '/' + this._activeTab);
+    // Keep history.state: the full-card dialog keeps its back-button entry there.
+    history.replaceState(history.state ?? null, '', location.pathname + '#' + this._toolId + '/' + this._activeTab);
     try { localStorage.setItem('ha-tools-yaml-checker-settings', JSON.stringify({ _activeTab: this._activeTab })); } catch (_) {}
     // Update tab buttons
     this.shadowRoot.querySelectorAll('.tab-btn').forEach(b => {
@@ -3541,7 +3886,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       end: active.selectionEnd, direction: active.selectionDirection, scrollTop: active.scrollTop} : null;
     const priorHeight = content.getBoundingClientRect().height;
     const refresh = this._activeTab === tab && (this._checkLoading || this._scanLoading || this._entityLoading || this._templateLoading);
-    content.innerHTML = this._config.compact === true ? this._renderConfigCheck() : this._renderTabContent();
+    content.innerHTML = this._legacyCompactView() ? this._renderConfigCheck() : this._renderTabContent();
     if (refresh && priorHeight) content.style.minHeight = `${priorHeight}px`;
     else content.style.minHeight = '';
     this._attachEventListeners();
@@ -3740,6 +4085,15 @@ ${_RESPONSIVE_CONTROL_CSS}
   }
 
   disconnectedCallback() {
+    if (this._isSmall()) {
+      this._unbindSmall?.(); this._unbindSmall = null;
+      this._lastSmallHtml = null; this._renderedMode = null;
+      return;
+    }
+    this._detachFullCard();
+  }
+
+  _detachFullCard() {
     this._tabResizeObserver?.disconnect(); this._tabResizeObserver = null; this._tabContainerWidth = null; this.removeAttribute('data-responsive-tabs-observed');
     this._listenReportConnection(null);
     window.removeEventListener('offline', this._reportOffline);
@@ -3751,14 +4105,25 @@ ${_RESPONSIVE_CONTROL_CSS}
   }
 
   setActiveTab(tabId) {
+    if (!this._visibleTabs().includes(tabId)) return;
     this._activeTab = tabId;
     this._render();
   }
 }
 
-if (!customElements.get('ha-yaml-checker')) customElements.define('ha-yaml-checker', HAYamlChecker);
+YC_LAYOUT_API.registerCardOnce(window, 'ha-yaml-checker', HAYamlChecker, { type: 'ha-yaml-checker', name: 'YAML Checker',
+  description: 'YAML validator: config check, entities, templates', preview: false,
+  documentationURL: 'https://github.com/MacSiem/ha-yaml-checker' });
 
-
+// Visual editor: Home Assistant's own form with the shared layout schema
+// (size, title, tabs, quick action, appearance, interactions) plus the 5.3
+// Config-check-only option. The saved YAML stays minimal; keys the form does
+// not own are kept.
+const YC_FORM_DEFAULTS = ['show_header', 'show_help', 'show_icon', 'show_name', 'show_state', 'appearance', 'accent', 'tabs', 'quick_actions'];
+// Keys read before 5.4: the form shows them as the card reads them, and an
+// unchanged value keeps the YAML as it was written.
+const YC_TOLERANT_KEYS = ['title', 'default_tab', 'show_support', 'compact'];
+const ycSameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 class HaYamlCheckerEditor extends HTMLElement {
   constructor() {
     super();
@@ -3766,48 +4131,77 @@ class HaYamlCheckerEditor extends HTMLElement {
     this._config = {};
   }
   setConfig(config) {
-    this._config = { ...config };
+    this._config = config && typeof config === 'object' && !Array.isArray(config) ? { ...config } : {};
     this._render();
   }
-  _dispatch() {
-    this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: this._config }, bubbles: true, composed: true }));
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+  // Editor copy follows Home Assistant's UI language.
+  _language() { return String(this._hass?.language || this._hass?.locale?.language || navigator.language || '').startsWith('pl') ? 'pl' : 'en'; }
+  _normalized() {
+    try { return YC_LAYOUT_API.normalizeCardLayoutConfig(this._config, YC_LAYOUT); } catch (_) { return null; /* invalid YAML keeps its own message */ }
+  }
+  // The tolerant keys as the card reads them.
+  _shown() {
+    const normalized = this._normalized() || {};
+    const tabs = Array.isArray(normalized.tabs) ? normalized.tabs : YC_TABS;
+    const fallback = normalized.default_tab || tabs[0];
+    return { tabs, title: typeof this._config.title === 'string' ? this._config.title : undefined,
+      default_tab: tabs.includes(this._config.default_tab) ? this._config.default_tab : fallback,
+      show_support: this._config.show_support !== false, compact: this._config.compact === true };
+  }
+  _schema(language) {
+    return YC_LAYOUT_API.editorSchema(YC_LAYOUT, { language, config: { ...this._config, tabs: this._shown().tabs } }).map(item => item.name === 'content_group'
+      ? { ...item, schema: [...item.schema, { name: 'compact', selector: { boolean: {} } }] } : item);
+  }
+  // Defaults are shown as values so toggles and lists start in their real state.
+  _formData() {
+    const normalized = this._normalized() || {};
+    const data = { ...this._config, ...this._shown() };
+    if (data.title === undefined) delete data.title;
+    for (const key of YC_FORM_DEFAULTS) if (data[key] === undefined && normalized[key] !== undefined) data[key] = normalized[key];
+    for (const key of ['tap_target', 'hold_action', 'double_tap_action']) if (data[key] === undefined && typeof normalized[key] === 'string') data[key] = normalized[key];
+    return data;
+  }
+  _merge(value) {
+    const previous = this._config, shown = this._shown();
+    const config = YC_LAYOUT_API.mergeEditorValue(previous, value, YC_LAYOUT);
+    // Keys already in the YAML stay when the form did not change them, so
+    // choosing a size and clearing it again restores the YAML exactly.
+    for (const [key, item] of Object.entries(previous)) {
+      const formValue = YC_TOLERANT_KEYS.includes(key) ? shown[key] : item;
+      if ((YC_TOLERANT_KEYS.includes(key) || !Object.prototype.hasOwnProperty.call(config, key)) && ycSameValue(value[key], formValue)) config[key] = item;
+    }
+    // compact: false is the default and is not written.
+    if (config.compact === false && !Object.prototype.hasOwnProperty.call(previous, 'compact')) delete config.compact;
+    return config;
   }
   _render() {
-    const title = this.shadowRoot.querySelector('#cf_title');
-    const value = String(this._config.title ?? 'YAML Checker');
-    if (title) {
-      // Keep the input and its selection when HA echoes config-changed.
-      if (title.value !== value) title.value = value;
-      return;
+    const language = this._language();
+    let form = this.shadowRoot.querySelector('ha-form');
+    if (!form) {
+      this.shadowRoot.innerHTML = '<style>:host{display:block}</style>';
+      form = document.createElement('ha-form');
+      form.addEventListener('value-changed', event => {
+        event.stopPropagation();
+        const config = this._merge(event.detail?.value || {});
+        this._config = config;
+        this._render();
+        this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: { ...config } }, bubbles: true, composed: true }));
+      });
+      this.shadowRoot.append(form);
     }
-    this.shadowRoot.innerHTML = `
-      <style>
-            :host { display:block; padding:16px; }
-            h3 { margin:0 0 16px; font-size:15px; font-weight:600; color:var(--bento-text, var(--primary-text-color,#1e293b)); }
-            input { box-sizing:border-box;min-height:44px;min-width:44px;max-width:100%;transition:border-color .2s; }
-            input:focus-visible { outline:3px solid var(--primary-color,#1769aa);outline-offset:2px; }
-            input:focus { border-color:var(--bento-primary, var(--primary-color,#3b82f6)); }
-        </style>
-      <h3>YAML Checker</h3>
-            <div style="margin-bottom:12px;">
-              <label for="cf_title" style="display:block;font-weight:500;margin-bottom:4px;font-size:13px;">Title</label>
-              <input type="text" id="cf_title" value="${_esc(value)}"
-                style="width:100%;padding:8px 12px;border:1px solid var(--divider-color,#e2e8f0);border-radius:8px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1e293b);font-size:14px;box-sizing:border-box;">
-            </div>
-    `;
-        const f_title = this.shadowRoot.querySelector('#cf_title');
-        if (f_title) f_title.addEventListener('input', (e) => {
-          this._config = { ...this._config, title: e.target.value };
-          this._dispatch();
-        });
+    const labels = { ...YC_LAYOUT_API.editorLabels(language),
+      compact: language === 'pl' ? 'Tylko sprawdzanie konfiguracji (tryb kompaktowy z 5.3, gdy rozmiar nie jest wybrany)' : 'Config check only (5.3 compact mode, when no size is chosen)' };
+    form.hass = this._hass;
+    form.data = this._formData();
+    form.schema = this._schema(language);
+    form.computeLabel = item => labels[item.name] ?? item.name;
   }
   connectedCallback() { this._render(); }
 }
-if (!customElements.get('ha-yaml-checker-editor')) { customElements.define('ha-yaml-checker-editor', HaYamlCheckerEditor); }
+YC_LAYOUT_API.registerCardOnce(window, 'ha-yaml-checker-editor', HaYamlCheckerEditor, null);
 
 })();
-
-window.customCards = window.customCards || [];
-if (!window.customCards.some(c => c && c.type === 'ha-yaml-checker')) {
-  window.customCards.push({ type: 'ha-yaml-checker', name: 'YAML Checker', description: 'YAML validator: config check, entities, templates', preview: false });
-}
