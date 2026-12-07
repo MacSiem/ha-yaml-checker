@@ -43,7 +43,9 @@ function shell(t) {
 
 // Contract entities (platform ha_yaml_checker, found by translation_key;
 // entity IDs follow the user's language, as on a Polish home).
-function contract({ errors = '0', warnings = '0', files = '6', includes = 0, problem = 'off', checked = '2026-12-07T10:55:00.000Z', omit = [], legacy = null } = {}) {
+// notCovered: files the scan knows of but did not check (0 = the whole include
+// graph was checked; null = no coverage attribute, as from a 5.3 integration).
+function contract({ errors = '0', warnings = '0', files = '6', includes = 0, notCovered = 0, problem = 'off', checked = '2026-12-07T10:55:00.000Z', omit = [], legacy = null } = {}) {
   const entities = {}, states = {};
   const add = (key, entity_id, translation_key, state, attributes = {}) => {
     if (omit.includes(key)) return;
@@ -52,7 +54,8 @@ function contract({ errors = '0', warnings = '0', files = '6', includes = 0, pro
   };
   add('errors', 'sensor.yaml_checker_znalezione_problemy', 'issues_found', errors, legacy || {});
   add('warnings', 'sensor.yaml_checker_ostrzezenia_skanu', 'warnings', warnings);
-  add('files', 'sensor.yaml_checker_sprawdzone_pliki', 'files_scanned', files, { includes_not_checked: includes });
+  add('files', 'sensor.yaml_checker_sprawdzone_pliki', 'files_scanned', files,
+    notCovered === null ? {} : { includes_not_checked: includes, files_not_covered: notCovered, outside_include_graph: 0 });
   add('checked', 'sensor.yaml_checker_ostatnie_sprawdzenie', 'last_checked', checked);
   add('problem', 'binary_sensor.yaml_checker_problem_konfiguracji', 'configuration_problem', problem);
   add('check', 'button.yaml_checker_sprawdz', 'check', 'unknown');
@@ -136,7 +139,7 @@ test('legacy full card renders byte for byte like 5.3.0 without variant', async 
 
 test('household member: entity summary, separate meanings, spoken breakdown, no action and zero requests', async t => {
   const { mount, errors } = shell(t);
-  const { entities, states } = contract({ errors: '2', warnings: '1', includes: 3, problem: 'on' });
+  const { entities, states } = contract({ errors: '2', warnings: '1', includes: 3, notCovered: 3, problem: 'on' });
   const { hass, calls } = smallHass({ entities, states, services: { ha_yaml_checker: { scan: {} } } });
   const card = mount(hass, { variant: 'tile' });
   await flush();
@@ -144,9 +147,9 @@ test('household member: entity summary, separate meanings, spoken breakdown, no 
   assert.equal(root.dataset.state, 'error');
   assert.equal(text(root.querySelector('.hat-l-name')), 'YAML Checker');
   assert.equal(text(root.querySelector('.hat-l-value')), '2 errors', 'the value is the error count, never added to warnings');
-  assert.deepEqual(parts(root.querySelector('.hat-l-secondary')), ['1 warning', '6 files', '3 !include not checked', 'checked 11:55']);
-  assert.deepEqual([...root.querySelectorAll('.yc-part')].map(part => part.dataset.kind), ['warn', 'info', 'info', 'info']);
-  const spoken = 'YAML Checker: 2 files with a YAML syntax error, 1 file could not be checked, 6 files checked, 3 !include references not opened, checked 11:55';
+  assert.deepEqual(parts(root.querySelector('.hat-l-secondary')), ['1 warning', '6 of 9 files', 'checked 11:55']);
+  assert.deepEqual([...root.querySelectorAll('.yc-part')].map(part => part.dataset.kind), ['warn', 'info', 'info']);
+  const spoken = 'YAML Checker: 2 files with a YAML syntax error, 1 file could not be checked, 6 of 9 files checked, checked 11:55';
   assert.equal(label(root), spoken);
   assert.equal(root.querySelector('[data-hat-open]').getAttribute('title'), spoken);
   assert.equal(text(root.querySelector('.yc-v-short')), '2');
@@ -170,8 +173,13 @@ test('state colours: red only for syntax errors, amber for unchecked files, neut
     // Warnings are files the scan could not check: amber, their own number, never added to errors.
     [{ warnings: '2', problem: 'unknown' }, 'warn', 'No errors', ['2 warnings', '6 files', 'checked 11:55'], 'mdi:file-question-outline', '2'],
     [{ errors: '3', warnings: '2', problem: 'on' }, 'error', '3 errors', ['2 warnings', '6 files', 'checked 11:55'], 'mdi:file-alert-outline', '3'],
-    // Included files are information only: they never change the state.
-    [{ includes: 12 }, 'ok', 'No errors', ['6 files', '12 !include not checked', 'checked 11:55'], 'mdi:file-check-outline', '0'],
+    // Green only when the whole include graph was checked: a partial check
+    // without errors stays neutral and says how much was checked.
+    [{ notCovered: 2 }, 'idle', 'No errors', ['6 of 8 files', 'checked 11:55'], 'mdi:file-code-outline', '0'],
+    [{ notCovered: 2, warnings: '1', problem: 'unknown' }, 'warn', 'No errors', ['1 warning', '6 of 8 files', 'checked 11:55'], 'mdi:file-question-outline', '1'],
+    // Unknown coverage (5.3 integration: top-level files only) is never green.
+    [{ notCovered: null }, 'idle', 'No errors', ['6 top-level files', 'checked 11:55'], 'mdi:file-code-outline', '0'],
+    [{ notCovered: 0, files: '59' }, 'ok', 'No errors', ['59 files', 'checked 11:55'], 'mdi:file-check-outline', '0'],
     // The error counter disabled by the user: the problem sensor still says it.
     [{ omit: ['errors'], problem: 'on' }, 'error', 'syntax error', ['6 files', 'checked 11:55'], 'mdi:file-alert-outline', '—'],
     // Before the first scan every sensor is unknown: nothing is claimed.
@@ -198,7 +206,15 @@ test('state colours: red only for syntax errors, amber for unchecked files, neut
   const legacy = mount(smallHass(old).hass, { variant: 'tile' });
   await flush();
   assert.equal(small(legacy).dataset.state, 'warn');
-  assert.deepEqual(parts(small(legacy).querySelector('.hat-l-secondary')), ['1 warning', '5 files', 'checked 11:55']);
+  assert.deepEqual(parts(small(legacy).querySelector('.hat-l-secondary')), ['1 warning', '5 top-level files', 'checked 11:55']);
+  // 5.3 without warnings: "No errors" over top-level files only is neutral, not green.
+  const oldClean = contract({ omit: ['warnings', 'files'], legacy: { warnings: 0, files_scanned: 4 } });
+  const legacyClean = mount(smallHass(oldClean).hass, { variant: 'tile' });
+  await flush();
+  assert.equal(small(legacyClean).dataset.state, 'idle');
+  assert.equal(text(small(legacyClean).querySelector('.hat-l-value')), 'No errors');
+  assert.deepEqual(parts(small(legacyClean).querySelector('.hat-l-secondary')), ['4 top-level files', 'checked 11:55']);
+  assert.match(label(small(legacyClean)), /4 top-level files checked, included files not checked/);
   const missing = mount(smallHass({ entities: {}, states: {} }).hass, { variant: 'button' });
   await flush();
   assert.equal(small(missing).dataset.state, 'idle');
@@ -213,7 +229,11 @@ test('Polish summary wording, plural forms and spoken breakdown', async t => {
     [{ errors: '1', problem: 'on', files: '1' }, '1 błąd', ['1 plik', 'sprawdzono 11:55'], 'YAML Checker: 1 plik z błędem składni YAML, sprawdzono 1 plik, sprawdzono 11:55'],
     [{ errors: '3', warnings: '2', problem: 'on' }, '3 błędy', ['2 ostrzeżenia', '6 plików', 'sprawdzono 11:55'], 'YAML Checker: 3 pliki z błędem składni YAML, 2 pliki bez sprawdzenia, sprawdzono 6 plików, sprawdzono 11:55'],
     [{ errors: '5', warnings: '5', problem: 'on', files: '22' }, '5 błędów', ['5 ostrzeżeń', '22 pliki', 'sprawdzono 11:55'], null],
-    [{ includes: 4 }, 'Bez błędów', ['6 plików', '4 !include bez sprawdzenia', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 6 plików, 4 odwołania !include nieotwarte, sprawdzono 11:55'],
+    [{ notCovered: 0, files: '59' }, 'Bez błędów', ['59 plików', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 59 plików, sprawdzono 11:55'],
+    [{ notCovered: 5, files: '54' }, 'Bez błędów', ['54 z 59 plików', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 54 z 59 plików, sprawdzono 11:55'],
+    [{ notCovered: 1, files: '0' }, 'Bez błędów', ['0 z 1 pliku', 'sprawdzono 11:55'], null],
+    [{ notCovered: null, files: '4' }, 'Bez błędów', ['4 pliki główne', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 4 pliki główne, bez plików dołączanych, sprawdzono 11:55'],
+    [{ notCovered: null, files: '5' }, 'Bez błędów', ['5 plików głównych', 'sprawdzono 11:55'], null],
   ];
   for (const [values, value, secondary, spoken] of cases) {
     const { entities, states } = contract(values);
@@ -310,6 +330,7 @@ test('XSS: name, title and values are escaped on every small size', async t => {
   const { entities, states } = contract();
   states['sensor.yaml_checker_znalezione_problemy'].state = '<img src=x onerror=alert(1)>';
   states['sensor.yaml_checker_sprawdzone_pliki'].attributes.includes_not_checked = '<script>x</script>';
+  states['sensor.yaml_checker_sprawdzone_pliki'].attributes.files_not_covered = '<script>x</script>';
   for (const variant of ['button', 'tile', 'compact']) {
     const card = mount(smallHass({ entities, states }).hass, { variant, name: '<img src=x onerror=alert(1)>', title: '"><script>x</script>' });
     await flush();

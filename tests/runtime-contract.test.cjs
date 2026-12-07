@@ -380,6 +380,76 @@ test('the file scan result states what it does not cover, with the include count
   dom.window.close();
 });
 
+// 5.4 integration: the scan follows the include graph. The Files tab lists the
+// files with an error or not checked first, the includes that could not be
+// followed at their file and line, the checked files folded, and the coverage.
+test('include-graph scan: problems first, includes at file and line, checked files folded, honest coverage', async () => {
+  const { instance, dom } = card();
+  const passed = Array.from({ length: 52 }, (_, index) => ({ file: `packages/p${index}.yaml`, status: 'pass' }));
+  const result = { schema: 'ha-yaml-file-scan-v2', scope: 'include_graph', files: [
+    { file: 'configuration.yaml', status: 'pass' }, ...passed,
+    { file: 'packages/<img src=x onerror=alert(1)>.yaml', status: 'fail', line: 7, column: 3 },
+    { file: 'addon.yaml', status: 'skipped', reason: 'outside_include_graph' },
+    { file: 'big.yaml', status: 'skipped', reason: 'too_large' },
+    { file: 'secrets.yaml', status: 'skipped', reason: 'secret_file' },
+  ], include_problems: [
+    { file: 'configuration.yaml', line: 9, column: 9, tag: '!include', reason: 'missing', target: 'gone.yaml' },
+    { file: 'configuration.yaml', line: 10, column: 6, tag: '!include', reason: 'outside_config' },
+  ], not_covered: { include_references: 2, files: 4, outside_include_graph: 1 } };
+  instance._hass = {
+    user: { is_admin: true }, config: { components: ['ha_yaml_checker'] },
+    callWS: async message => message.type === 'ha_yaml_checker/scan_files' ? result : [],
+    callApi: async (_method, route) => route === 'config' ? { version: '2026.12.0' } : '',
+  };
+  await instance._runFileScan();
+  const r = instance._scanResult;
+  assert.equal(r.graph, true);
+  assert.equal(r.checkedFiles, 54);
+  assert.equal(r.filesNotCovered, 4);
+  const box = dom.window.document.createElement('div');
+  box.innerHTML = instance._renderScanResult(r);
+  assert.equal(box.querySelector('img, script'), null, 'paths are escaped');
+  assert.match(box.querySelector('.file-list-header').textContent, /from configuration\.yaml through !include/);
+  const attention = [...box.querySelectorAll('[data-file-attention] .file-path')].map(node => node.textContent.trim());
+  assert.deepEqual(attention, ['packages/<img src=x onerror=alert(1)>.yaml', 'big.yaml', 'addon.yaml', 'secrets.yaml'],
+    'an error first, then unchecked files, files outside the include graph and the secrets file last');
+  assert.match(box.querySelector('[data-file-attention] .file-status-icon').textContent, /syntax error 7:3/);
+  const includes = [...box.querySelectorAll('[data-include-problems] .file-item')].map(node => node.textContent.replace(/\s+/g, ' ').trim());
+  assert.equal(includes.length, 2);
+  assert.match(includes[0], /configuration\.yaml 9:9 !include gone\.yaml ⚠️ File is missing/);
+  assert.match(includes[1], /configuration\.yaml 10:6 !include ⚠️ Outside the configuration folder — rejected/);
+  const folded = box.querySelector('details[data-file-passed]');
+  assert.equal(folded.open, false);
+  assert.equal(folded.querySelector('summary').textContent, 'Syntax valid: 53');
+  assert.equal(folded.querySelectorAll('.file-item').length, 53);
+  const note = box.querySelector('[data-not-covered]').textContent.replace(/\s+/g, ' ');
+  assert.match(note, /Scan coverage/);
+  assert.match(note, /54 of 58 files checked\./);
+  assert.match(note, /1 YAML file in the configuration folder is not included from configuration\.yaml, so it is not checked/);
+  assert.match(note, /never through symbolic links/);
+  assert.match(note, /secrets\.yaml is never read; !secret is not resolved\./);
+  instance._lang = 'pl';
+  box.innerHTML = instance._renderScanResult(r);
+  const pl = box.querySelector('[data-not-covered]').textContent.replace(/\s+/g, ' ');
+  assert.match(pl, /Sprawdzono 54 z 58 plików\./);
+  assert.match(pl, /1 plik YAML w katalogu konfiguracji nie jest dołączany z configuration\.yaml, więc nie jest sprawdzany/);
+  for (const [outside, words] of [[3, '3 pliki YAML w katalogu konfiguracji nie są dołączane'], [5, '5 plików YAML w katalogu konfiguracji nie jest dołączanych']]) {
+    box.innerHTML = instance._renderScanResult({ ...r, outsideGraph: outside });
+    assert.match(box.querySelector('[data-not-covered]').textContent, new RegExp(words));
+  }
+  assert.equal(box.querySelector('details[data-file-passed] summary').textContent, 'Składnia poprawna: 53');
+  // The whole graph checked.
+  result.files = [{ file: 'configuration.yaml', status: 'pass' }, { file: 'secrets.yaml', status: 'skipped', reason: 'secret_file' }];
+  result.include_problems = [];
+  result.not_covered = { include_references: 0, files: 0, outside_include_graph: 0 };
+  instance._lang = 'en';
+  await instance._runFileScan();
+  box.innerHTML = instance._renderScanResult(instance._scanResult);
+  assert.match(box.querySelector('[data-not-covered]').textContent, /Every file of the include graph was checked \(1\)\./);
+  assert.equal(box.querySelector('[data-include-problems]'), null);
+  dom.window.close();
+});
+
 test('server file statuses are kept separate from HA config validity', async () => {
   const { instance, dom } = card();
   instance._hass = {

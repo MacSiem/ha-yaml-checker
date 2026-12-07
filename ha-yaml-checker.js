@@ -372,7 +372,7 @@ function createExportDialog(options) {
 }
 // END HA TOOLS EXPORT V3
 
-// BEGIN HA YAML REPORTS V1 source-sha256=fd27c4ae6b4cfcf1d2bd6c3bc8041dbe8750ece4a2bfa482329eb7f0eb7ed466
+// BEGIN HA YAML REPORTS V1 source-sha256=a499b95ae02a6fd6eed46231a4a49348931c0a66bacdf90d4ba4ba183fe18031
 // Reviewed YAML Checker report policy. No raw objects, arbitrary strings or recursive redaction.
 function csvCell(value) {
   let text = typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
@@ -388,8 +388,8 @@ function createYamlReports({now = () => Date.now(), monotonic = () => performanc
       en:'Automation references and state snapshot only; script configuration unsupported; unnamed entities capped at 50. No IDs, aliases, names or configuration.',
       pl:'Tylko odwołania automatyzacji i migawka stanów; konfiguracja skryptów nieobsługiwana; encje bez nazw ograniczone do 50. Bez ID, aliasów, nazw i konfiguracji.'},
     files: {method:'explicit registry/log counts and ha_yaml_checker/scan_files',source:'ha_registry_and_top_level_syntax',metrics:['files','checks','errors','skipped','notChecked','entities','devices','areas','logErrors','logWarnings','components'],
-      en:'Top-level syntax only; includes and secrets are not validated; registry/log counts may be unavailable. fileSlot follows the 1-based top-level list shown by the checker; locations cover observed diagnostics only, capped at 500. No file paths, log content, HA address or configuration.',
-      pl:'Tylko składnia plików głównych; dołączenia i sekrety nie są walidowane; liczniki rejestrów/logów mogą być niedostępne. fileSlot to pozycja od 1 na liście plików głównych karty; lokalizacje obejmują tylko zaobserwowane diagnozy, limit 500. Bez ścieżek, treści logów, adresu HA i konfiguracji.'},
+      en:'YAML syntax of the files reached from configuration.yaml through includes (top-level files only with a 5.3 integration); secrets are not read; registry/log counts may be unavailable. fileSlot follows the 1-based file list shown by the checker; locations cover observed diagnostics only, capped at 500. No file paths, log content, HA address or configuration.',
+      pl:'Składnia YAML plików osiągalnych z configuration.yaml przez dołączenia (z integracją 5.3 tylko pliki główne); sekrety nie są czytane; liczniki rejestrów/logów mogą być niedostępne. fileSlot to pozycja od 1 na liście plików karty; lokalizacje obejmują tylko zaobserwowane diagnozy, limit 500. Bez ścieżek, treści logów, adresu HA i konfiguracji.'},
     paste: {method:'explicit local heuristics and ha_yaml_checker/check_syntax',source:'local_heuristics_and_optional_ha_syntax',metrics:['checks','lines','errors','warnings','syntaxErrors','skipped','notChecked'],
       en:'Local heuristic counts (errors/warnings) plus optional HA syntax parser (syntaxErrors is the first parser diagnostic); no schema/integration validation or included files. Available line/column numbers cover observed diagnostics only, capped at 500. No pasted YAML or diagnostic messages.',
       pl:'Liczniki lokalnych heurystyk (errors/warnings) i opcjonalny parser składni HA (syntaxErrors to pierwsza diagnoza parsera); bez walidacji schematu/integracji i dołączonych plików. Dostępne numery wiersza/kolumny obejmują tylko zaobserwowane diagnozy, limit 500. Bez wklejonego YAML i komunikatów diagnostycznych.'},
@@ -1157,8 +1157,9 @@ function ycEntities(hass) {
 
 // What every household member can read: the integration's entities only.
 // Never a WebSocket call. errors = files with a YAML syntax error; warnings =
-// files the scan could not check; files = files whose syntax was checked;
-// includes = !include references the scan counted but did not open.
+// files or includes the scan could not check; files = files whose syntax was
+// checked; notCovered = files the scan knows of but did not check (null for a
+// 5.3 integration, which checked top-level files only and reported no coverage).
 function ycSummaryData(hass) {
   const states = hass?.states || {};
   const index = ycEntities(hass);
@@ -1171,7 +1172,7 @@ function ycSummaryData(hass) {
   return { source: 'entities', errors: read(index.errors),
     warnings: index.warnings && states[index.warnings] ? read(index.warnings) : ycCountValue(legacy.warnings),
     files: files ? ycCount(files) : ycCountValue(legacy.files_scanned),
-    includes: ycCountValue(files?.attributes?.includes_not_checked),
+    notCovered: ycCountValue(files?.attributes?.files_not_covered),
     problem: problem === 'on' ? true : problem === 'off' ? false : null,
     checked: index.lastChecked ? ycIsoTime(states[index.lastChecked]?.state) : null };
 }
@@ -1205,7 +1206,10 @@ const YC_WORDS = {
     problem: 'syntax error',
     warnings: n => ycPlural(n, false, ['warning', 'warnings']), warningsSpoken: n => ycPlural(n, false, ['file could not be checked', 'files could not be checked']),
     files: n => ycPlural(n, false, ['file', 'files']), filesSpoken: n => `${ycPlural(n, false, ['file', 'files'])} checked`,
-    includes: n => `${n} !include not checked`, includesSpoken: n => `${ycPlural(n, false, ['!include reference', '!include references'])} not opened`,
+    filesOf: (n, total) => `${n} of ${ycPlural(total, false, ['file', 'files'])}`,
+    filesOfSpoken: (n, total) => `${n} of ${ycPlural(total, false, ['file', 'files'])} checked`,
+    filesTop: n => ycPlural(n, false, ['top-level file', 'top-level files']),
+    filesTopSpoken: n => `${ycPlural(n, false, ['top-level file', 'top-level files'])} checked, included files not checked`,
     checked: 'checked' },
   pl: { name: 'YAML Checker', loading: 'Wczytywanie…', notSetUp: 'Nieskonfigurowane', notSetUpSpoken: 'integracja YAML Checker nie jest skonfigurowana',
     notChecked: 'Jeszcze nie sprawdzono', notCheckedSpoken: 'jeszcze nie skanowano plików', noData: 'Brak danych', noDataSpoken: 'wynik skanu jest niedostępny',
@@ -1214,16 +1218,23 @@ const YC_WORDS = {
     problem: 'błąd składni',
     warnings: n => ycPlural(n, true, ['ostrzeżenie', 'ostrzeżenia', 'ostrzeżeń']), warningsSpoken: n => `${ycPlural(n, true, ['plik', 'pliki', 'plików'])} bez sprawdzenia`,
     files: n => ycPlural(n, true, ['plik', 'pliki', 'plików']), filesSpoken: n => `sprawdzono ${ycPlural(n, true, ['plik', 'pliki', 'plików'])}`,
-    includes: n => `${n} !include bez sprawdzenia`, includesSpoken: n => `${ycPlural(n, true, ['odwołanie', 'odwołania', 'odwołań'])} !include nieotwarte`,
+    // "z N" takes the genitive: z 1 pliku, z 59 plików.
+    filesOf: (n, total) => `${n} z ${total} ${total === 1 ? 'pliku' : 'plików'}`,
+    filesOfSpoken: (n, total) => `sprawdzono ${n} z ${total} ${total === 1 ? 'pliku' : 'plików'}`,
+    filesTop: n => ycPlural(n, true, ['plik główny', 'pliki główne', 'plików głównych']),
+    filesTopSpoken: n => `sprawdzono ${ycPlural(n, true, ['plik główny', 'pliki główne', 'plików głównych'])}, bez plików dołączanych`,
     checked: 'sprawdzono' },
 };
 // One summary for the button, tile and compact sizes. The value is the number
-// of files with a YAML syntax error, the only reason for red. Files the scan
-// could not check are warnings: a separate amber part, never added to the
-// errors. The number of checked files, the !include references the scan did
-// not open and the time of the scan are information. `detail` is the full
-// breakdown (aria-label and tooltip); `short` is the narrow (<=140 px) value:
-// the tool icon in the state colour and the number.
+// of files with a YAML syntax error, the only reason for red. Files or
+// includes the scan could not check are warnings: a separate amber part, never
+// added to the errors. The file count says how much was checked: "59 files"
+// only when the whole include graph was checked, "57 of 59 files" otherwise.
+// Green only for a complete check without errors or warnings; a partial one
+// stays neutral, because "No errors" over part of the configuration is not a
+// clean bill of health. `detail` is the full breakdown (aria-label and
+// tooltip); `short` is the narrow (<=140 px) value: the tool icon in the state
+// colour and the number.
 function ycSummary(hass, options = {}) {
   const w = YC_WORDS[ycLanguage(hass)];
   const name = w.name;
@@ -1234,7 +1245,7 @@ function ycSummary(hass, options = {}) {
   if (data.source === 'none') {
     return { icon: idleIcon, name, value: w.notSetUp, secondary: '', parts: [], state: 'idle', actions, detail: w.notSetUpSpoken, short: { text: '—', icon: idleIcon } };
   }
-  const { errors, warnings, files, includes } = data;
+  const { errors, warnings, files, notCovered } = data;
   const failing = errors !== null ? errors > 0 : data.problem === true;
   const clock = data.checked ? ycClock(hass, data.checked) : '';
   if (errors === null && data.problem === null && !clock) {
@@ -1246,11 +1257,17 @@ function ycSummary(hass, options = {}) {
   const value = errors !== null ? (errors > 0 ? w.errors(errors) : w.noErrors) : failing ? w.problem : w.noData;
   const parts = [], spoken = [errors !== null ? (errors > 0 ? w.errorsSpoken(errors) : w.noErrorsSpoken) : failing ? w.problem : w.noDataSpoken];
   if (warnings > 0) { parts.push({ kind: 'warn', text: w.warnings(warnings) }); spoken.push(w.warningsSpoken(warnings)); }
-  if (files !== null) { parts.push({ kind: 'info', text: w.files(files) }); spoken.push(w.filesSpoken(files)); }
-  // Honest scope: included files (packages too) are counted, never opened.
-  if (includes > 0) { parts.push({ kind: 'info', text: w.includes(includes) }); spoken.push(w.includesSpoken(includes)); }
+  // Coverage: complete (every file of the include graph checked), partial, or
+  // unknown (a 5.3 integration: top-level files only).
+  const complete = files !== null && notCovered === 0;
+  if (files !== null) {
+    const [text, said] = notCovered === null ? [w.filesTop(files), w.filesTopSpoken(files)]
+      : notCovered > 0 ? [w.filesOf(files, files + notCovered), w.filesOfSpoken(files, files + notCovered)]
+        : [w.files(files), w.filesSpoken(files)];
+    parts.push({ kind: 'info', text }); spoken.push(said);
+  }
   if (clock) { parts.push({ kind: 'info', text: `${w.checked} ${clock}` }); spoken.push(`${w.checked} ${clock}`); }
-  const state = failing ? 'error' : warnings > 0 ? 'warn' : errors === 0 ? 'ok' : 'idle';
+  const state = failing ? 'error' : warnings > 0 ? 'warn' : errors === 0 && complete ? 'ok' : 'idle';
   const icon = state === 'error' ? 'mdi:file-alert-outline' : state === 'warn' ? 'mdi:file-question-outline' : state === 'ok' ? 'mdi:file-check-outline' : idleIcon;
   // Narrow cards show the number the state is about: errors, or warnings when
   // only warnings are left; never a sum of the two.
@@ -2001,6 +2018,27 @@ class HAYamlChecker extends HTMLElement {
     this._templateResult = null;
     this._templateLoading = false;
     this._firstRender = false;
+  }
+
+  // A 5.4 include-graph scan, reduced to what the Files tab shows: rows with
+  // config-relative paths, statuses, fixed reason codes and numbers, the
+  // includes that could not be followed and the coverage counts.
+  static graphResult(result) {
+    const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+    const position = value => Number.isSafeInteger(value) && value > 0 ? value : undefined;
+    const code = value => typeof value === 'string' && /^[a-z_]{1,40}$/.test(value) ? value : undefined;
+    const files = result.files.slice(0, 5000).filter(row => row && typeof row.file === 'string'
+      && ['pass', 'fail', 'skipped'].includes(row.status)).map(row => ({
+      path: row.file, status: row.status, reason: code(row.reason), line: position(row.line), column: position(row.column),
+      critical: row.file === 'configuration.yaml', graph: true }));
+    const problems = (Array.isArray(result.include_problems) ? result.include_problems : []).slice(0, 500)
+      .filter(item => item && typeof item.file === 'string').map(item => ({
+        file: item.file, line: position(item.line), column: position(item.column), reason: code(item.reason),
+        tag: typeof item.tag === 'string' ? item.tag.slice(0, 40) : '', target: typeof item.target === 'string' ? item.target : null }));
+    const checked = files.filter(row => row.status === 'pass' || row.status === 'fail').length;
+    const notCovered = count(result.not_covered?.files);
+    return { graph: true, files, includeProblems: problems, checkedFiles: checked, filesNotCovered: notCovered,
+      outsideGraph: count(result.not_covered?.outside_include_graph), includeReferences: count(result.not_covered?.include_references) };
   }
 
   static get KEY_FILES() {
@@ -2981,10 +3019,15 @@ class HAYamlChecker extends HTMLElement {
 
       let scannedFiles = null;
       let includeReferences = null;
+      let graph = null;
       if (hass?.user?.is_admin && hass?.config?.components?.includes('ha_yaml_checker')) {
         try {
           const result = await hass.callWS({ type: 'ha_yaml_checker/scan_files' });
-          if (result?.schema === 'ha-yaml-file-scan-v1' && result.scope === 'top_level_syntax_only'
+          if (result?.schema === 'ha-yaml-file-scan-v2' && result.scope === 'include_graph' && Array.isArray(result.files)) {
+            // 5.4 integration: every file reached from configuration.yaml through
+            // the include graph, with config-relative paths.
+            graph = HAYamlChecker.graphResult(result);
+          } else if (result?.schema === 'ha-yaml-file-scan-v1' && result.scope === 'top_level_syntax_only'
             && Array.isArray(result.files) && result.files.length <= HAYamlChecker.KEY_FILES.length) {
             scannedFiles = new Map(result.files.filter(row => row && typeof row.file === 'string'
               && ['pass', 'fail', 'skipped'].includes(row.status)).map(row => [row.file, row]));
@@ -3008,11 +3051,11 @@ class HAYamlChecker extends HTMLElement {
         components: configInfo.components ? configInfo.components.length : '?',
         unit: configInfo.unit_system ? configInfo.unit_system.length_unit || 'km' : '?',
         ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
-        fileSyntaxAvailable: scannedFiles !== null,
+        fileSyntaxAvailable: scannedFiles !== null || graph !== null,
         includeReferences,
-        files: HAYamlChecker.KEY_FILES.map(f => ({ ...f, status: scannedFiles?.get(f.path)?.status || 'unknown',
+        ...(graph || { files: HAYamlChecker.KEY_FILES.map(f => ({ ...f, status: scannedFiles?.get(f.path)?.status || 'unknown',
           reason: scannedFiles?.get(f.path)?.reason, line: scannedFiles?.get(f.path)?.line,
-          column: scannedFiles?.get(f.path)?.column })),
+          column: scannedFiles?.get(f.path)?.column })) }),
       };
     } catch (e) {
       if (!context.current()) return;
@@ -3693,9 +3736,16 @@ ${_RESPONSIVE_CONTROL_CSS}
         ${r.configDir ? `<div class="note-box">📁 ${this._t.configDirLabel}: <code>${this._esc(r.configDir)}</code></div>` : ''}
         ${r.logWarnings > 0 ? `<div class="note-box">⚠️ ${this._t.logWarnings}: ${this._esc(r.logWarnings)}</div>` : ''}
       ` : ''}
-      <div class="file-list-header" style="margin-top:12px;">${r.fileSyntaxAvailable ? (this._lang === 'pl' ? 'Pliki konfiguracji — składnia YAML najwyższego poziomu' : 'Config files — top-level YAML syntax') : this._t.configFilesNote}</div>
-      <div class="file-list">
-        ${r.files.map(f => `
+      <div class="file-list-header" style="margin-top:12px;">${r.graph ? (this._lang === 'pl' ? 'Pliki konfiguracji — składnia YAML od configuration.yaml przez !include' : 'Config files — YAML syntax from configuration.yaml through !include') : r.fileSyntaxAvailable ? (this._lang === 'pl' ? 'Pliki konfiguracji — składnia YAML najwyższego poziomu' : 'Config files — top-level YAML syntax') : this._t.configFilesNote}</div>
+      ${r.graph ? this._renderGraphFiles(r) : `<div class="file-list">
+        ${r.files.map(f => this._renderFileRow(f)).join('')}
+      </div>`}
+      ${this._renderNotCovered(r)}
+    `;
+  }
+
+  _renderFileRow(f) {
+    return `
           <div class="file-item">
             <span class="file-icon">📔</span>
             <div class="file-info">
@@ -3704,28 +3754,75 @@ ${_RESPONSIVE_CONTROL_CSS}
             </div>
             <span class="file-status-icon" title="${this._esc(this._fileStatusReason(f))}">${f.status === 'pass' ? '✅' : f.status === 'fail' ? '❌' : f.status === 'skipped' ? '➖' : '❓'} ${this._esc(this._fileStatusLabel(f.status))}${f.status === 'fail' && Number.isInteger(f.line) ? ` ${f.line}${Number.isInteger(f.column) ? `:${f.column}` : ''}` : ''}</span>
           </div>
-        `).join('')}
-      </div>
-      ${this._renderNotCovered(r)}
+        `;
+  }
+
+  // Include-graph result: files with an error or not checked first, then the
+  // includes that could not be followed (at their file and line), then the
+  // checked files, folded, because a real configuration has dozens of them.
+  _renderGraphFiles(r) {
+    const pl = this._lang === 'pl';
+    const order = { fail: 0, skipped: 1 };
+    const attention = r.files.filter(f => f.status !== 'pass' && f.reason !== 'secret_file')
+      .sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2) || (a.reason === 'outside_include_graph') - (b.reason === 'outside_include_graph'));
+    const secret = r.files.filter(f => f.reason === 'secret_file');
+    const passed = r.files.filter(f => f.status === 'pass');
+    const problems = r.includeProblems || [];
+    return `
+      ${attention.length || secret.length ? `<div class="file-list" data-file-attention>${[...attention, ...secret].map(f => this._renderFileRow(f)).join('')}</div>` : ''}
+      ${problems.length ? `<div class="file-list-header" style="margin-top:12px;">${pl ? 'Odwołania !include, których nie sprawdzono' : 'Includes that were not followed'}</div>
+      <div class="file-list" data-include-problems>${problems.map(item => `
+          <div class="file-item">
+            <span class="file-icon">🔗</span>
+            <div class="file-info">
+              <div class="file-path">${this._esc(item.file)}${Number.isInteger(item.line) ? ` ${item.line}${Number.isInteger(item.column) ? `:${item.column}` : ''}` : ''}</div>
+              <div class="file-desc">${this._esc([item.tag, item.target].filter(Boolean).join(' '))}</div>
+            </div>
+            <span class="file-status-icon">⚠️ ${this._esc(this._fileStatusReason({ reason: item.reason, status: 'skipped' }))}</span>
+          </div>`).join('')}</div>` : ''}
+      ${passed.length ? `<details class="file-list" data-file-passed style="margin-top:12px;"><summary>${pl ? `Składnia poprawna: ${passed.length}` : `Syntax valid: ${passed.length}`}</summary>${passed.map(f => this._renderFileRow(f)).join('')}</details>` : ''}
     `;
   }
 
   // Honest scope: what the file scan does not check, with the include count
   // reported by the integration (a number only, never the referenced paths).
   _renderNotCovered(r) {
-    const pl = this._lang === 'pl', n = r.includeReferences;
-    const few = n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
-    const includes = Number.isSafeInteger(n)
-      ? (n > 0
-        ? (pl ? `${n} ${n === 1 ? 'odwołanie' : few ? 'odwołania' : 'odwołań'} !include w sprawdzonych plikach (także pakiety): pliki, na które wskazują, nie są otwierane.`
-          : `${n} !include ${n === 1 ? 'reference' : 'references'} in the checked files (packages included): the files they point to are not opened.`)
-        : (pl ? 'W sprawdzonych plikach nie ma odwołań !include.' : 'The checked files have no !include references.'))
-      : (pl ? 'Pliki dołączane przez !include i pakiety nie są otwierane.' : 'Files reached through !include and packages are not opened.');
-    const items = [includes,
-      pl ? 'Inne pliki YAML w katalogu konfiguracji.' : 'Other YAML files in the configuration folder.',
-      pl ? 'secrets.yaml nigdy nie jest czytany.' : 'secrets.yaml is never read.',
-      pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Sprawdzanie konfiguracji (sprawdzenie HA obejmuje też pliki dołączane).' : 'Whether Home Assistant accepts the configuration: use the Config Check tab (HA\'s own check also covers included files).'];
-    return `<div class="note-box" style="margin-top:12px;" data-not-covered>💡 <strong>${pl ? 'Czego ten skan nie obejmuje' : 'Not covered by this scan'}</strong><ul style="margin:6px 0 0;padding-inline-start:20px">${items.map(item => `<li>${this._esc(item)}</li>`).join('')}</ul></div>`;
+    const pl = this._lang === 'pl';
+    const few = n => n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
+    const plFiles = n => n === 1 ? 'plik' : few(n) ? 'pliki' : 'plików';
+    const configCheck = pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Sprawdzanie konfiguracji (ten skan sprawdza składnię YAML, nie schemat integracji).'
+      : 'Whether Home Assistant accepts the configuration: use the Config Check tab (this scan checks YAML syntax, not integration schemas).';
+    let items, heading;
+    if (r.graph) {
+      // 5.4 integration: the include graph is followed; say what is left.
+      const checked = r.checkedFiles, missing = r.filesNotCovered, outside = r.outsideGraph || 0;
+      const total = missing === null ? null : checked + missing;
+      heading = pl ? 'Zakres skanu' : 'Scan coverage';
+      items = [
+        total === null ? (pl ? `Sprawdzono ${checked} ${plFiles(checked)}.` : `${checked} ${checked === 1 ? 'file' : 'files'} checked.`)
+          : missing === 0 ? (pl ? `Sprawdzono wszystkie pliki z drzewa !include (${checked}).` : `Every file of the include graph was checked (${checked}).`)
+            : (pl ? `Sprawdzono ${checked} z ${total} ${total === 1 ? 'pliku' : 'plików'}.` : `${checked} of ${total} ${total === 1 ? 'file' : 'files'} checked.`),
+        ...(outside > 0 ? [pl ? `${outside} ${plFiles(outside)} YAML w katalogu konfiguracji ${outside === 1 ? 'nie jest dołączany z configuration.yaml, więc nie jest sprawdzany' : few(outside) ? 'nie są dołączane z configuration.yaml, więc nie są sprawdzane' : 'nie jest dołączanych z configuration.yaml, więc nie są sprawdzane'} (np. konfiguracje dodatków, kopie).`
+          : `${outside} YAML ${outside === 1 ? 'file' : 'files'} in the configuration folder ${outside === 1 ? 'is' : 'are'} not included from configuration.yaml, so ${outside === 1 ? 'it is' : 'they are'} not checked (for example add-on configs or copies).`] : []),
+        pl ? 'Śledzone: !include, !include_dir_named, !include_dir_list, !include_dir_merge_named, !include_dir_merge_list i pulpity w trybie YAML; tylko wewnątrz katalogu konfiguracji, bez dowiązań symbolicznych.'
+          : 'Followed: !include, !include_dir_named, !include_dir_list, !include_dir_merge_named, !include_dir_merge_list and YAML-mode dashboards; only inside the configuration folder, never through symbolic links.',
+        pl ? 'secrets.yaml nigdy nie jest czytany; !secret nie jest rozwijany.' : 'secrets.yaml is never read; !secret is not resolved.',
+        configCheck];
+    } else {
+      const n = r.includeReferences;
+      const includes = Number.isSafeInteger(n)
+        ? (n > 0
+          ? (pl ? `${n} ${n === 1 ? 'odwołanie' : few(n) ? 'odwołania' : 'odwołań'} !include w sprawdzonych plikach (także pakiety): pliki, na które wskazują, nie są otwierane.`
+            : `${n} !include ${n === 1 ? 'reference' : 'references'} in the checked files (packages included): the files they point to are not opened.`)
+          : (pl ? 'W sprawdzonych plikach nie ma odwołań !include.' : 'The checked files have no !include references.'))
+        : (pl ? 'Pliki dołączane przez !include i pakiety nie są otwierane.' : 'Files reached through !include and packages are not opened.');
+      heading = pl ? 'Czego ten skan nie obejmuje' : 'Not covered by this scan';
+      items = [includes,
+        pl ? 'Inne pliki YAML w katalogu konfiguracji.' : 'Other YAML files in the configuration folder.',
+        pl ? 'secrets.yaml nigdy nie jest czytany.' : 'secrets.yaml is never read.',
+        pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Sprawdzanie konfiguracji (sprawdzenie HA obejmuje też pliki dołączane).' : 'Whether Home Assistant accepts the configuration: use the Config Check tab (HA\'s own check also covers included files).'];
+    }
+    return `<div class="note-box" style="margin-top:12px;" data-not-covered>💡 <strong>${heading}</strong><ul style="margin:6px 0 0;padding-inline-start:20px">${items.map(item => `<li>${this._esc(item)}</li>`).join('')}</ul></div>`;
   }
 
   _fileStatusLabel(status) {
@@ -3744,11 +3841,19 @@ ${_RESPONSIVE_CONTROL_CSS}
       too_complex: ['Plik przekracza limit złożoności', 'File exceeds the complexity limit'],
       invalid_encoding: ['Nieprawidłowe kodowanie UTF-8', 'Invalid UTF-8 encoding'],
       read_error: ['Nie udało się odczytać pliku', 'Could not read the file'],
+      outside_include_graph: ['Poza drzewem !include — nie sprawdzany', 'Outside the include graph — not checked'],
+      outside_config: ['Poza katalogiem konfiguracji — odrzucone', 'Outside the configuration folder — rejected'],
+      include_loop: ['Pętla !include', 'Include loop'],
+      too_deep: ['Zbyt głębokie zagnieżdżenie !include', 'Includes nested too deeply'],
+      scan_limit: ['Osiągnięto limit skanu', 'Scan limit reached'],
+      invalid_include: ['Znacznik !include bez nazwy pliku', 'Include tag without a file name'],
     };
     if (reasons[file.reason]) return reasons[file.reason][this._lang === 'pl' ? 0 : 1];
-    if (file.status === 'pass') return this._lang === 'pl'
-      ? 'Tylko składnia YAML najwyższego poziomu; bez śledzenia !include'
-      : 'Top-level YAML syntax only; includes not followed';
+    if (file.status === 'pass') return file.graph
+      ? (this._lang === 'pl' ? 'Składnia YAML poprawna' : 'YAML syntax valid')
+      : this._lang === 'pl'
+        ? 'Tylko składnia YAML najwyższego poziomu; bez śledzenia !include'
+        : 'Top-level YAML syntax only; includes not followed';
     return this._fileStatusLabel(file.status);
   }
 

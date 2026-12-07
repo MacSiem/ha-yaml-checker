@@ -17,8 +17,8 @@
       "transform": "remove only export keyword"
     },
     "shared/ha-yaml-reports.js": {
-      "sourceSha256": "fd27c4ae6b4cfcf1d2bd6c3bc8041dbe8750ece4a2bfa482329eb7f0eb7ed466",
-      "runtimeSha256": "fbe474c141a52205165ebe38e26e4139ee25585f1bd85e9e42bfbd1d17871008",
+      "sourceSha256": "a499b95ae02a6fd6eed46231a4a49348931c0a66bacdf90d4ba4ba183fe18031",
+      "runtimeSha256": "267c731bca24d30721b934222ba7d6230485c98276677fcd57e0647aa34b3fce",
       "origin": "YAML Checker reviewed explicit report policy",
       "transform": "strip Node-only footer"
     },
