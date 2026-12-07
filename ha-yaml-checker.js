@@ -2638,6 +2638,7 @@ class HAYamlChecker extends HTMLElement {
       } catch(e) { /* no log access */ }
 
       let scannedFiles = null;
+      let includeReferences = null;
       if (hass?.user?.is_admin && hass?.config?.components?.includes('ha_yaml_checker')) {
         try {
           const result = await hass.callWS({ type: 'ha_yaml_checker/scan_files' });
@@ -2645,6 +2646,8 @@ class HAYamlChecker extends HTMLElement {
             && Array.isArray(result.files) && result.files.length <= HAYamlChecker.KEY_FILES.length) {
             scannedFiles = new Map(result.files.filter(row => row && typeof row.file === 'string'
               && ['pass', 'fail', 'skipped'].includes(row.status)).map(row => [row.file, row]));
+            const references = result.not_covered?.include_references;
+            if (Number.isSafeInteger(references) && references >= 0) includeReferences = references;
           }
         } catch (_) {
           if (!context.current()) return;
@@ -2664,6 +2667,7 @@ class HAYamlChecker extends HTMLElement {
         unit: configInfo.unit_system ? configInfo.unit_system.length_unit || 'km' : '?',
         ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
         fileSyntaxAvailable: scannedFiles !== null,
+        includeReferences,
         files: HAYamlChecker.KEY_FILES.map(f => ({ ...f, status: scannedFiles?.get(f.path)?.status || 'unknown',
           reason: scannedFiles?.get(f.path)?.reason, line: scannedFiles?.get(f.path)?.line,
           column: scannedFiles?.get(f.path)?.column })),
@@ -3359,8 +3363,26 @@ ${_RESPONSIVE_CONTROL_CSS}
           </div>
         `).join('')}
       </div>
-      <div class="note-box" style="margin-top:12px;">💡 ${this._lang === 'pl' ? 'Status pliku dotyczy tylko składni YAML na najwyższym poziomie; !include i poprawność konfiguracji HA wymagają osobnego sprawdzenia. secrets.yaml nie jest czytany.' : 'File status covers top-level YAML syntax only; !include and HA configuration validity require a separate check. secrets.yaml is never read.'}</div>
+      ${this._renderNotCovered(r)}
     `;
+  }
+
+  // Honest scope: what the file scan does not check, with the include count
+  // reported by the integration (a number only, never the referenced paths).
+  _renderNotCovered(r) {
+    const pl = this._lang === 'pl', n = r.includeReferences;
+    const few = n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
+    const includes = Number.isSafeInteger(n)
+      ? (n > 0
+        ? (pl ? `${n} ${n === 1 ? 'odwołanie' : few ? 'odwołania' : 'odwołań'} !include w sprawdzonych plikach (także pakiety): pliki, na które wskazują, nie są otwierane.`
+          : `${n} !include ${n === 1 ? 'reference' : 'references'} in the checked files (packages included): the files they point to are not opened.`)
+        : (pl ? 'W sprawdzonych plikach nie ma odwołań !include.' : 'The checked files have no !include references.'))
+      : (pl ? 'Pliki dołączane przez !include i pakiety nie są otwierane.' : 'Files reached through !include and packages are not opened.');
+    const items = [includes,
+      pl ? 'Inne pliki YAML w katalogu konfiguracji.' : 'Other YAML files in the configuration folder.',
+      pl ? 'secrets.yaml nigdy nie jest czytany.' : 'secrets.yaml is never read.',
+      pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Sprawdzanie konfiguracji (sprawdzenie HA obejmuje też pliki dołączane).' : 'Whether Home Assistant accepts the configuration: use the Config Check tab (HA\'s own check also covers included files).'];
+    return `<div class="note-box" style="margin-top:12px;" data-not-covered>💡 <strong>${pl ? 'Czego ten skan nie obejmuje' : 'Not covered by this scan'}</strong><ul style="margin:6px 0 0;padding-inline-start:20px">${items.map(item => `<li>${this._esc(item)}</li>`).join('')}</ul></div>`;
   }
 
   _fileStatusLabel(status) {

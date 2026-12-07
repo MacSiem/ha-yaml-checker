@@ -340,6 +340,46 @@ test('without system log access the log tally stays unknown', async () => {
   dom.window.close();
 });
 
+// Honest scan scope: the Files tab says what the scan does not open, with the
+// integration's include count (a number only, never the referenced paths).
+test('the file scan result states what it does not cover, with the include count', async () => {
+  const { instance, dom } = card();
+  const scan = references => ({
+    user: { is_admin: true }, config: { components: ['ha_yaml_checker'] },
+    callWS: async message => message.type === 'ha_yaml_checker/scan_files'
+      ? { schema: 'ha-yaml-file-scan-v1', scope: 'top_level_syntax_only', files: [{ file: 'configuration.yaml', status: 'pass', includes: references }],
+        not_covered: { include_references: references } } : [],
+    callApi: async (_method, route) => route === 'config' ? { version: '2026.9.3' } : '',
+  });
+  const note = () => {
+    const box = dom.window.document.createElement('div');
+    box.innerHTML = instance._renderScanResult(instance._scanResult);
+    return box.querySelector('[data-not-covered]').textContent.replace(/\s+/g, ' ');
+  };
+  instance._hass = scan(3);
+  await instance._runFileScan();
+  assert.equal(instance._scanResult.includeReferences, 3);
+  assert.match(note(), /Not covered by this scan/);
+  assert.match(note(), /3 !include references in the checked files \(packages included\): the files they point to are not opened\./);
+  assert.match(note(), /secrets\.yaml is never read/);
+  instance._hass = scan(1);
+  await instance._runFileScan();
+  assert.match(note(), /1 !include reference in the checked files/);
+  instance._lang = 'pl';
+  assert.match(note(), /1 odwołanie !include w sprawdzonych plikach/);
+  instance._hass = scan(0);
+  instance._lang = 'en';
+  await instance._runFileScan();
+  assert.match(note(), /The checked files have no !include references\./);
+  // An older integration without the count: the scope is still stated.
+  instance._hass = { ...scan(0), callWS: async message => message.type === 'ha_yaml_checker/scan_files'
+    ? { schema: 'ha-yaml-file-scan-v1', scope: 'top_level_syntax_only', files: [] } : [] };
+  await instance._runFileScan();
+  assert.equal(instance._scanResult.includeReferences, null);
+  assert.match(note(), /Files reached through !include and packages are not opened\./);
+  dom.window.close();
+});
+
 test('server file statuses are kept separate from HA config validity', async () => {
   const { instance, dom } = card();
   instance._hass = {
