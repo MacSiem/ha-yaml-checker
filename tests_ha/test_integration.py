@@ -9,7 +9,11 @@ import pytest
 
 from homeassistant.components import frontend
 from homeassistant.core import HomeAssistant
+from homeassistant.components.lovelace import const as lovelace_const
 from homeassistant.setup import async_setup_component
+
+# YAML-managed resources: `resource_mode` since 2025.x, `mode` before.
+YAML_MODE_KEY = "resource_mode" if hasattr(lovelace_const, "CONF_RESOURCE_MODE") else "mode"
 try:
     from pytest_homeassistant.common import MockConfigEntry
 except ImportError:
@@ -139,7 +143,7 @@ async def test_pending_file_scan_respects_authority_boundary(
 
 
 async def test_yaml_module_unload_preserves_foreign_module_and_reload(hass):
-    assert await async_setup_component(hass, "lovelace", {"lovelace": {"resource_mode": "yaml", "resources": []}})
+    assert await async_setup_component(hass, "lovelace", {"lovelace": {YAML_MODE_KEY: "yaml", "resources": []}})
     entry = await _setup(hass)
     owned = await yaml_frontend.versioned_card_url(hass)
     frontend.add_extra_js_url(hass, "/local/synthetic-foreign-module.js")

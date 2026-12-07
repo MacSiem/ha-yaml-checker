@@ -16,7 +16,11 @@ import pytest
 from homeassistant.components import frontend
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.components.lovelace import const as lovelace_const
 from homeassistant.setup import async_setup_component
+
+# YAML-managed resources: `resource_mode` since 2025.x, `mode` before.
+YAML_MODE_KEY = "resource_mode" if hasattr(lovelace_const, "CONF_RESOURCE_MODE") else "mode"
 from homeassistant.util import dt as dt_util
 
 try:
@@ -250,7 +254,7 @@ async def test_removing_the_integration_without_the_download_removes_its_resourc
 
 async def test_yaml_resources_without_the_card_get_the_module_and_no_repair(hass):
     """T7a: YAML is never edited; the integration adds its module and raises nothing."""
-    entry = await _entry(hass, {"lovelace": {"resource_mode": "yaml", "resources": []}})
+    entry = await _entry(hass, {"lovelace": {YAML_MODE_KEY: "yaml", "resources": []}})
     modules = _extra_modules(hass)
     assert len(modules) == 1 and modules[0].startswith(await card.versioned_card_url(hass))
     assert _panel_module(hass) == modules[0]
@@ -263,7 +267,7 @@ async def test_yaml_resources_without_the_card_get_the_module_and_no_repair(hass
 async def test_yaml_dashboard_download_is_followed_on_disk(hass, fast_reconcile):
     """T7: YAML lists the Dashboard download; removing it brings the module without a restart."""
     _plugin(hass, VERSION)
-    await _entry(hass, {"lovelace": {"resource_mode": "yaml",
+    await _entry(hass, {"lovelace": {YAML_MODE_KEY: "yaml",
                                      "resources": [{"url": HACS_RESOURCE, "type": "module"}]}})
     assert _extra_modules(hass) == [] and _issues(hass) == []
     assert _panel_module(hass) == HACS_RESOURCE
