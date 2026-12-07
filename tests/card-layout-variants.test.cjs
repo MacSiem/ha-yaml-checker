@@ -45,7 +45,8 @@ function shell(t) {
 // entity IDs follow the user's language, as on a Polish home).
 // notCovered: files the scan knows of but did not check (0 = the whole include
 // graph was checked; null = no coverage attribute, as from a 5.3 integration).
-function contract({ errors = '0', warnings = '0', files = '6', includes = 0, notCovered = 0, problem = 'off', checked = '2026-12-07T10:55:00.000Z', omit = [], legacy = null } = {}) {
+// outside: root YAML files HA never loads (information only).
+function contract({ errors = '0', warnings = '0', files = '6', includes = 0, notCovered = 0, outside = 0, problem = 'off', checked = '2026-12-07T10:55:00.000Z', omit = [], legacy = null } = {}) {
   const entities = {}, states = {};
   const add = (key, entity_id, translation_key, state, attributes = {}) => {
     if (omit.includes(key)) return;
@@ -55,7 +56,7 @@ function contract({ errors = '0', warnings = '0', files = '6', includes = 0, not
   add('errors', 'sensor.yaml_checker_znalezione_problemy', 'issues_found', errors, legacy || {});
   add('warnings', 'sensor.yaml_checker_ostrzezenia_skanu', 'warnings', warnings);
   add('files', 'sensor.yaml_checker_sprawdzone_pliki', 'files_scanned', files,
-    notCovered === null ? {} : { includes_not_checked: includes, files_not_covered: notCovered, outside_include_graph: 0 });
+    notCovered === null ? {} : { includes_not_checked: includes, files_not_covered: notCovered, outside_include_graph: outside });
   add('checked', 'sensor.yaml_checker_ostatnie_sprawdzenie', 'last_checked', checked);
   add('problem', 'binary_sensor.yaml_checker_problem_konfiguracji', 'configuration_problem', problem);
   add('check', 'button.yaml_checker_sprawdz', 'check', 'unknown');
@@ -180,6 +181,9 @@ test('state colours: red only for syntax errors, amber for unchecked files, neut
     // Unknown coverage (5.3 integration: top-level files only) is never green.
     [{ notCovered: null }, 'idle', 'No errors', ['6 top-level files', 'checked 11:55'], 'mdi:file-code-outline', '0'],
     [{ notCovered: 0, files: '59' }, 'ok', 'No errors', ['59 files', 'checked 11:55'], 'mdi:file-check-outline', '0'],
+    // Root YAML files HA never loads are not part of the configuration: the
+    // whole include graph checked is still green, and they are not in the total.
+    [{ notCovered: 0, outside: 5, files: '54' }, 'ok', 'No errors', ['54 files', 'checked 11:55'], 'mdi:file-check-outline', '0'],
     // The error counter disabled by the user: the problem sensor still says it.
     [{ omit: ['errors'], problem: 'on' }, 'error', 'syntax error', ['6 files', 'checked 11:55'], 'mdi:file-alert-outline', '—'],
     // Before the first scan every sensor is unknown: nothing is claimed.
@@ -231,6 +235,7 @@ test('Polish summary wording, plural forms and spoken breakdown', async t => {
     [{ errors: '5', warnings: '5', problem: 'on', files: '22' }, '5 błędów', ['5 ostrzeżeń', '22 pliki', 'sprawdzono 11:55'], null],
     [{ notCovered: 0, files: '59' }, 'Bez błędów', ['59 plików', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 59 plików, sprawdzono 11:55'],
     [{ notCovered: 5, files: '54' }, 'Bez błędów', ['54 z 59 plików', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 54 z 59 plików, sprawdzono 11:55'],
+    [{ notCovered: 0, outside: 5, files: '54' }, 'Bez błędów', ['54 pliki', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 54 pliki, sprawdzono 11:55'],
     [{ notCovered: 1, files: '0' }, 'Bez błędów', ['0 z 1 pliku', 'sprawdzono 11:55'], null],
     [{ notCovered: null, files: '4' }, 'Bez błędów', ['4 pliki główne', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 4 pliki główne, bez plików dołączanych, sprawdzono 11:55'],
     [{ notCovered: null, files: '5' }, 'Bez błędów', ['5 plików głównych', 'sprawdzono 11:55'], null],

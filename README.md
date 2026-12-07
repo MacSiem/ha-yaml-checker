@@ -178,7 +178,7 @@ Without `variant` the card is the full YAML Checker described above, exactly as 
 | `compact` | 12 columns, height to fit (min 2 rows) | Name, the number of errors, a summary line and the **Check now** action |
 | `full` | 12 columns | The full YAML Checker |
 
-The value is the number of files with a YAML syntax error in the last file scan. Files or includes the scan could not check (too large, unreadable, a missing include target, a path outside the configuration folder) are shown as separate warnings, for example `No errors · 1 warning · 57 of 59 files`, and are never added to the errors. The file count says how much of the configuration was checked: `59 files` when every file of the include graph was checked, `57 of 59 files` when some were not (YAML files in the configuration folder that `configuration.yaml` does not include count as not checked). The colour is red only for a syntax error, amber for warnings, green only when the whole include graph was checked without errors or warnings, and neutral otherwise: before the first scan, when part of the configuration was not checked, and with a 5.3 integration, which checked top-level files only (`4 top-level files`). On very narrow cards (3 columns) the YAML Checker icon in the state colour and the number are shown; the full breakdown is always in the tooltip and the screen reader label.
+The value is the number of files with a YAML syntax error in the last file scan. Files or includes the scan could not check (too large, unreadable, a missing include target, a path outside the configuration folder) are shown as separate warnings, for example `No errors · 1 warning · 57 of 59 files`, and are never added to the errors. The file count says how much of the configuration was checked: `59 files` when every file of the include graph was checked, `57 of 59 files` when some could not be followed (YAML files in the configuration folder that `configuration.yaml` never includes are not part of the configuration, because Home Assistant does not load them, so they are not in the count). The colour is red only for a syntax error, amber for warnings, green only when the whole include graph was checked without errors or warnings, and neutral otherwise: before the first scan, when part of the configuration was not checked, and with a 5.3 integration, which checked top-level files only (`4 top-level files`). On very narrow cards (3 columns) the YAML Checker icon in the state colour and the number are shown; the full breakdown is always in the tooltip and the screen reader label.
 
 The small sizes read the integration's sensors, so every household member sees them without any administrator request. Without the integration they show **Not set up**; before the first scan **Not checked yet**. **Check now** appears only for administrators. It asks for confirmation, then calls `ha_yaml_checker.scan`, which only reads YAML files inside the configuration folder (never `secrets.yaml`), and shows whether the scan worked.
 
@@ -258,13 +258,17 @@ Each file gets a YAML syntax result with the file and line of an error.
   such an include is reported as a warning at its file and line.
 - `secrets.yaml` is never opened, in any folder; `!secret` stays as written.
 - A missing include target, an unreadable or too large file (over 2 MB), an
-  include loop or more than 20 nested levels is a warning, not an error.
+  include loop or more than 20 nested levels is a warning, not an error, and
+  makes the coverage partial. An `!include_dir_*` folder that does not exist
+  is only noted, because Home Assistant treats it as empty.
 - YAML files directly in the configuration folder that `configuration.yaml`
-  does not include (for example add-on configurations or old copies) are
-  listed and counted as not checked; they are never opened.
-- The summary says how much was checked: `59 files`, or `57 of 59 files` when
-  something was not covered. It is green only when the whole graph was
-  checked without errors or warnings.
+  never includes (for example add-on configurations or old copies) are not
+  part of the configuration: Home Assistant does not load them. The Files tab
+  lists them separately as information, they are never opened, and they do
+  not change the count or the colour.
+- The summary says how much of the include graph was checked: `54 files`, or
+  `52 of 54 files` when something could not be followed. It is green when the
+  whole graph was checked without errors or warnings.
 - Whether Home Assistant accepts the configuration (integration schemas,
   entity IDs) is not part of the scan. Use the Config Check tab for that.
 
@@ -279,7 +283,7 @@ YAML Checker**.
 |---|---|
 | `sensor.yaml_checker_issues_found` | Files with a YAML syntax error in the latest scan (attributes `warnings` and `files_scanned` kept for automations written before 5.4); unknown until the first scan |
 | `sensor.yaml_checker_scan_warnings` | Files and includes the latest scan could not check (too large, unreadable, changing, a missing include target, a path outside the configuration folder, an include loop) |
-| `sensor.yaml_checker_files_scanned` | Diagnostic: files whose syntax was checked. Attributes: `files_not_covered` (files the scan knows of but did not check, root YAML outside the include graph included), `outside_include_graph` (root `*.yaml` files `configuration.yaml` does not include) and `includes_not_checked` (includes that could not be followed) |
+| `sensor.yaml_checker_files_scanned` | Diagnostic: files whose syntax was checked. Attributes: `files_not_covered` (files of the include graph that were not checked), `outside_include_graph` (root `*.yaml` files `configuration.yaml` never includes, which Home Assistant does not load; information only) and `includes_not_checked` (includes that could not be followed) |
 | `sensor.yaml_checker_last_checked` | Time of the latest scan |
 | `binary_sensor.yaml_checker_configuration_problem` | On when a syntax error was found; unknown when the scan was incomplete |
 | `button.yaml_checker_check` | Runs a scan through `ha_yaml_checker.scan` as the person who pressed it (administrators only) |

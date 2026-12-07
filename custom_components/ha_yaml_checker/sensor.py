@@ -70,9 +70,9 @@ class FilesScanned(YAMLCheckerEntity, SensorEntity):
     def extra_state_attributes(self):
         if self.coordinator.files_scanned is None:
             return None
-        # files_not_covered: files the scan knows of but did not check (root YAML
-        # outside the include graph included); includes_not_checked: include
-        # references it could not follow.
+        # files_not_covered: files of the include graph that were not checked;
+        # outside_include_graph: root YAML files HA never loads (information);
+        # includes_not_checked: include references that could not be followed.
         return {"files_not_covered": self.coordinator.files_not_covered,
                 "outside_include_graph": self.coordinator.outside_include_graph,
                 "includes_not_checked": self.coordinator.include_references}

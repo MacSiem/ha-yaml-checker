@@ -2035,9 +2035,14 @@ class HAYamlChecker extends HTMLElement {
       .filter(item => item && typeof item.file === 'string').map(item => ({
         file: item.file, line: position(item.line), column: position(item.column), reason: code(item.reason),
         tag: typeof item.tag === 'string' ? item.tag.slice(0, 40) : '', target: typeof item.target === 'string' ? item.target : null }));
+    // Information only: an !include_dir_* folder that does not exist (empty for HA).
+    const notes = (Array.isArray(result.include_notes) ? result.include_notes : []).slice(0, 500)
+      .filter(item => item && typeof item.file === 'string').map(item => ({
+        file: item.file, line: position(item.line), column: position(item.column), reason: code(item.reason),
+        tag: typeof item.tag === 'string' ? item.tag.slice(0, 40) : '', target: typeof item.target === 'string' ? item.target : null }));
     const checked = files.filter(row => row.status === 'pass' || row.status === 'fail').length;
     const notCovered = count(result.not_covered?.files);
-    return { graph: true, files, includeProblems: problems, checkedFiles: checked, filesNotCovered: notCovered,
+    return { graph: true, files, includeProblems: problems, includeNotes: notes, checkedFiles: checked, filesNotCovered: notCovered,
       outsideGraph: count(result.not_covered?.outside_include_graph), includeReferences: count(result.not_covered?.include_references) };
   }
 
@@ -3760,27 +3765,33 @@ ${_RESPONSIVE_CONTROL_CSS}
   // Include-graph result: files with an error or not checked first, then the
   // includes that could not be followed (at their file and line), then the
   // checked files, folded, because a real configuration has dozens of them.
+  // Root YAML files no include reaches are not part of the configuration (HA
+  // never loads them): a separate, informational list.
   _renderGraphFiles(r) {
     const pl = this._lang === 'pl';
-    const order = { fail: 0, skipped: 1 };
-    const attention = r.files.filter(f => f.status !== 'pass' && f.reason !== 'secret_file')
-      .sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2) || (a.reason === 'outside_include_graph') - (b.reason === 'outside_include_graph'));
+    const attention = r.files.filter(f => f.status !== 'pass' && f.reason !== 'secret_file' && f.reason !== 'outside_include_graph')
+      .sort((a, b) => (a.status === 'fail' ? 0 : 1) - (b.status === 'fail' ? 0 : 1));
     const secret = r.files.filter(f => f.reason === 'secret_file');
+    const orphans = r.files.filter(f => f.reason === 'outside_include_graph');
     const passed = r.files.filter(f => f.status === 'pass');
-    const problems = r.includeProblems || [];
-    return `
-      ${attention.length || secret.length ? `<div class="file-list" data-file-attention>${[...attention, ...secret].map(f => this._renderFileRow(f)).join('')}</div>` : ''}
-      ${problems.length ? `<div class="file-list-header" style="margin-top:12px;">${pl ? 'Odwołania !include, których nie sprawdzono' : 'Includes that were not followed'}</div>
-      <div class="file-list" data-include-problems>${problems.map(item => `
+    const problems = r.includeProblems || [], notes = r.includeNotes || [];
+    const includeRow = (item, icon) => `
           <div class="file-item">
             <span class="file-icon">🔗</span>
             <div class="file-info">
               <div class="file-path">${this._esc(item.file)}${Number.isInteger(item.line) ? ` ${item.line}${Number.isInteger(item.column) ? `:${item.column}` : ''}` : ''}</div>
               <div class="file-desc">${this._esc([item.tag, item.target].filter(Boolean).join(' '))}</div>
             </div>
-            <span class="file-status-icon">⚠️ ${this._esc(this._fileStatusReason({ reason: item.reason, status: 'skipped' }))}</span>
-          </div>`).join('')}</div>` : ''}
+            <span class="file-status-icon">${icon} ${this._esc(this._fileStatusReason({ reason: item.reason, status: 'skipped' }))}</span>
+          </div>`;
+    return `
+      ${attention.length || secret.length ? `<div class="file-list" data-file-attention>${[...attention, ...secret].map(f => this._renderFileRow(f)).join('')}</div>` : ''}
+      ${problems.length ? `<div class="file-list-header" style="margin-top:12px;">${pl ? 'Odwołania !include, których nie sprawdzono' : 'Includes that were not followed'}</div>
+      <div class="file-list" data-include-problems>${problems.map(item => includeRow(item, '⚠️')).join('')}</div>` : ''}
+      ${notes.length ? `<div class="file-list" data-include-notes style="margin-top:12px;">${notes.map(item => includeRow(item, 'ℹ️')).join('')}</div>` : ''}
       ${passed.length ? `<details class="file-list" data-file-passed style="margin-top:12px;"><summary>${pl ? `Składnia poprawna: ${passed.length}` : `Syntax valid: ${passed.length}`}</summary>${passed.map(f => this._renderFileRow(f)).join('')}</details>` : ''}
+      ${orphans.length ? `<div class="file-list-header" style="margin-top:12px;">${pl ? 'Pliki YAML poza konfiguracją (HA ich nie wczytuje)' : 'YAML files outside the configuration (HA does not load them)'}</div>
+      <div class="file-list" data-file-outside>${orphans.map(f => this._renderFileRow(f)).join('')}</div>` : ''}
     `;
   }
 
@@ -3802,8 +3813,8 @@ ${_RESPONSIVE_CONTROL_CSS}
         total === null ? (pl ? `Sprawdzono ${checked} ${plFiles(checked)}.` : `${checked} ${checked === 1 ? 'file' : 'files'} checked.`)
           : missing === 0 ? (pl ? `Sprawdzono wszystkie pliki z drzewa !include (${checked}).` : `Every file of the include graph was checked (${checked}).`)
             : (pl ? `Sprawdzono ${checked} z ${total} ${total === 1 ? 'pliku' : 'plików'}.` : `${checked} of ${total} ${total === 1 ? 'file' : 'files'} checked.`),
-        ...(outside > 0 ? [pl ? `${outside} ${plFiles(outside)} YAML w katalogu konfiguracji ${outside === 1 ? 'nie jest dołączany z configuration.yaml, więc nie jest sprawdzany' : few(outside) ? 'nie są dołączane z configuration.yaml, więc nie są sprawdzane' : 'nie jest dołączanych z configuration.yaml, więc nie są sprawdzane'} (np. konfiguracje dodatków, kopie).`
-          : `${outside} YAML ${outside === 1 ? 'file' : 'files'} in the configuration folder ${outside === 1 ? 'is' : 'are'} not included from configuration.yaml, so ${outside === 1 ? 'it is' : 'they are'} not checked (for example add-on configs or copies).`] : []),
+        ...(outside > 0 ? [pl ? `${outside} ${plFiles(outside)} YAML w katalogu konfiguracji ${outside === 1 ? 'nie jest dołączany' : few(outside) ? 'nie są dołączane' : 'nie jest dołączanych'} z configuration.yaml. ${outside === 1 ? 'HA go nie wczytuje, więc nie jest częścią' : 'HA ich nie wczytuje, więc nie są częścią'} konfiguracji ani tego wyniku (np. konfiguracje dodatków, kopie).`
+          : `${outside} YAML ${outside === 1 ? 'file' : 'files'} in the configuration folder ${outside === 1 ? 'is' : 'are'} not included from configuration.yaml. HA does not load ${outside === 1 ? 'it' : 'them'}, so ${outside === 1 ? 'it is' : 'they are'} not part of the configuration or of this result (for example add-on configs or copies).`] : []),
         pl ? 'Śledzone: !include, !include_dir_named, !include_dir_list, !include_dir_merge_named, !include_dir_merge_list i pulpity w trybie YAML; tylko wewnątrz katalogu konfiguracji, bez dowiązań symbolicznych.'
           : 'Followed: !include, !include_dir_named, !include_dir_list, !include_dir_merge_named, !include_dir_merge_list and YAML-mode dashboards; only inside the configuration folder, never through symbolic links.',
         pl ? 'secrets.yaml nigdy nie jest czytany; !secret nie jest rozwijany.' : 'secrets.yaml is never read; !secret is not resolved.',
@@ -3841,7 +3852,8 @@ ${_RESPONSIVE_CONTROL_CSS}
       too_complex: ['Plik przekracza limit złożoności', 'File exceeds the complexity limit'],
       invalid_encoding: ['Nieprawidłowe kodowanie UTF-8', 'Invalid UTF-8 encoding'],
       read_error: ['Nie udało się odczytać pliku', 'Could not read the file'],
-      outside_include_graph: ['Poza drzewem !include — nie sprawdzany', 'Outside the include graph — not checked'],
+      outside_include_graph: ['HA go nie wczytuje — nie sprawdzany', 'Not loaded by HA — not checked'],
+      empty_directory: ['Brak folderu — HA traktuje go jako pusty', 'Folder does not exist — HA treats it as empty'],
       outside_config: ['Poza katalogiem konfiguracji — odrzucone', 'Outside the configuration folder — rejected'],
       include_loop: ['Pętla !include', 'Include loop'],
       too_deep: ['Zbyt głębokie zagnieżdżenie !include', 'Includes nested too deeply'],

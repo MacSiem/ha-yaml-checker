@@ -531,9 +531,10 @@ async def test_scan_follows_the_include_graph_of_a_real_config_tree(hass, tmp_pa
     assert response["errors"] == 1
     # missing.yaml, the ../ escape, the escaping link and the include loop.
     assert response["warnings"] == 4
-    # missing.yaml, the ../ escape, the escaping link, and unused.yaml outside the graph.
-    assert response["files_not_covered"] == 4
-    assert response["not_covered"] == {"include_references": 4, "files": 4, "outside_include_graph": 1}
+    # missing.yaml, the ../ escape and the escaping link; unused.yaml is outside
+    # the graph, which HA never loads, so it is information only.
+    assert response["files_not_covered"] == 3
+    assert response["not_covered"] == {"include_references": 4, "files": 3, "outside_include_graph": 1}
     issues = {(issue["file"], issue["line"], issue.get("reason")) for issue in response["issues"]}
     assert issues == {
         ("lights/kitchen.yaml", 3, None),
@@ -548,7 +549,7 @@ async def test_scan_follows_the_include_graph_of_a_real_config_tree(hass, tmp_pa
         ("sensor", "files_scanned"), ("sensor", "issues_found"), ("sensor", "warnings"), ("binary_sensor", "configuration_problem"))}
     files = hass.states.get(ids["files_scanned"])
     assert files.state == "6"
-    assert files.attributes["files_not_covered"] == 4 and files.attributes["outside_include_graph"] == 1
+    assert files.attributes["files_not_covered"] == 3 and files.attributes["outside_include_graph"] == 1
     assert files.attributes["includes_not_checked"] == 4
     assert hass.states.get(ids["issues_found"]).state == "1"
     assert hass.states.get(ids["warnings"]).state == "4"
@@ -564,6 +565,7 @@ async def test_complete_clean_include_graph_reports_full_coverage(hass, tmp_path
     _write(root, "packages/a.yaml", "input_boolean: {}\n")
     _write(root, "automations.yaml", "[]\n")
     _write(root, "secrets.yaml", "x: PRIVATE-CANARY\n")
+    _write(root, "addon-config.yaml", "a: [not loaded by HA\n")
     hass.config.config_dir = str(root)
     entry = await _setup(hass)
     await hass.async_block_till_done()
@@ -573,6 +575,8 @@ async def test_complete_clean_include_graph_reports_full_coverage(hass, tmp_path
     problem = registry.async_get_entity_id("binary_sensor", DOMAIN, f"{entry.entry_id}_configuration_problem")
     assert hass.states.get(problem).state == "off"
     scan = (await async_get_config_entry_diagnostics(hass, entry))["last_scan"]
-    assert (scan["scope"], scan["files_scanned"], scan["files_not_covered"], scan["outside_include_graph"]) == ("include_graph", 3, 0, 0)
+    # A root YAML file HA never loads does not make the coverage partial.
+    assert files.attributes["outside_include_graph"] == 1
+    assert (scan["scope"], scan["files_scanned"], scan["files_not_covered"], scan["outside_include_graph"]) == ("include_graph", 3, 0, 1)
     assert scan["include_problem_reasons"] == {}
     assert ".yaml" not in repr(scan) and "/" not in repr(scan)

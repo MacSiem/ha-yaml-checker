@@ -160,9 +160,12 @@ class IncludeGraph(unittest.TestCase):
         result = self.scan()
         self.assertEqual(self.problems(result), [
             ("configuration.yaml", 2, "missing", "gone.yaml"),
-            ("configuration.yaml", 3, "missing", "nowhere"),
             ("configuration.yaml", 4, "missing", "gone.yaml")])
-        self.assertEqual(result["not_covered"], {"include_references": 3, "files": 2, "outside_include_graph": 0})
+        # The same missing file referenced twice is one file not covered.
+        self.assertEqual(result["not_covered"], {"include_references": 2, "files": 1, "outside_include_graph": 0})
+        # A missing !include_dir_* folder is empty for HA: information, not a warning.
+        self.assertEqual([(item["file"], item["line"], item["reason"], item["target"]) for item in result["include_notes"]],
+                         [("configuration.yaml", 3, "empty_directory", "nowhere")])
 
     def test_errors_are_attributed_to_the_right_file_and_line(self) -> None:
         write(self.root, "configuration.yaml", "homeassistant:\n  packages: !include_dir_named packages\n")
@@ -187,7 +190,8 @@ class IncludeGraph(unittest.TestCase):
         self.assertEqual(rows["old-backup.yaml"], {"file": "old-backup.yaml", "status": "skipped", "reason": "outside_include_graph"})
         self.assertEqual(rows["addon.yaml"]["reason"], "outside_include_graph")
         self.assertNotIn("sub/unused.yaml", rows)
-        self.assertEqual(result["not_covered"], {"include_references": 0, "files": 2, "outside_include_graph": 2})
+        # HA never loads them: counted as information, never as files not covered.
+        self.assertEqual(result["not_covered"], {"include_references": 0, "files": 0, "outside_include_graph": 2})
 
     def test_yaml_mode_dashboards_are_followed(self) -> None:
         write(self.root, "configuration.yaml",
@@ -210,8 +214,8 @@ class IncludeGraph(unittest.TestCase):
                          ["configuration.yaml", "d1.yaml", "d2.yaml", "d3.yaml"])
         self.assertEqual(self.problems(result), [("d3.yaml", 1, "too_deep", "d4.yaml")])
         # d4 is the target that was not followed; d5 and d6 are never reached,
-        # so they are root files outside the graph.
-        self.assertEqual(result["not_covered"], {"include_references": 1, "files": 3, "outside_include_graph": 2})
+        # so they are root files outside the graph (information only).
+        self.assertEqual(result["not_covered"], {"include_references": 1, "files": 1, "outside_include_graph": 2})
         with mock.patch.object(MODULE, "MAX_FILES", 2):
             result = self.scan()
         self.assertEqual(self.problems(result)[0][2], "scan_limit")

@@ -281,25 +281,29 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
     opened and !secret stays an opaque tag. Rows carry config-relative paths,
     statuses, fixed reason codes and line/column numbers; never file content.
     Problems that stop a reference from being followed are attributed to the
-    file and line of the include.
+    file and line of the include. Root *.yaml files no include reaches are not
+    part of the configuration (HA never loads them): they are listed as
+    information and are not opened. An !include_dir_* folder that does not
+    exist is information too, because HA treats it as empty.
     """
     rows: list[dict[str, Any]] = []
     problems: list[dict[str, Any]] = []
+    notes: list[dict[str, Any]] = []
     try:
         tree = _ConfigTree(config_dir)
     except OSError:
         rows.append({"file": ROOT_FILE, "status": "skipped", "reason": "read_error"})
-        return _result(rows, problems)
+        return _result(rows, problems, notes)
     seen: dict[str, dict[str, Any]] = {}
     referenced: set[str] = set()
     chain: list[str] = []
 
-    def problem(origin: dict[str, Any], reason: str, target: str | None = None) -> None:
+    def problem(origin: dict[str, Any], reason: str, target: str | None = None, into=None) -> None:
         item = {"file": origin["file"], "line": origin["line"], "column": origin["column"],
                 "tag": origin["tag"], "reason": reason}
         if target is not None:
             item["target"] = target
-        problems.append(item)
+        (problems if into is None else into).append(item)
 
     def visit(rel: str, depth: int, origin: dict[str, Any] | None) -> None:
         referenced.add(rel)
@@ -357,7 +361,9 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
                     visit(target, depth + 1, where)
                     continue
                 files, skipped, walk_reason = tree.yaml_files(target, MAX_DEPTH - depth)
-                if walk_reason is not None:
+                if walk_reason == "missing":
+                    problem(where, "empty_directory", target, into=notes)
+                elif walk_reason is not None:
                     problem(where, walk_reason, target)
                 for name, skip_reason in skipped:
                     referenced.add(name)
@@ -377,13 +383,13 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
         rows.append({"file": ".", "status": "skipped", "reason": "read_error"})
     finally:
         tree.close()
-    return _result(rows, problems)
+    return _result(rows, problems, notes)
 
 
-def _result(rows: list[dict[str, Any]], problems: list[dict[str, Any]]) -> dict[str, Any]:
+def _result(rows: list[dict[str, Any]], problems: list[dict[str, Any]], notes: list[dict[str, Any]]) -> dict[str, Any]:
     rows.append({"file": SECRET_FILE, "status": "skipped", "reason": "secret_file"})
     return {"schema": "ha-yaml-file-scan-v2", "scope": "include_graph", "files": rows,
-            "include_problems": problems, "not_covered": not_covered(rows, problems)}
+            "include_problems": problems, "include_notes": notes, "not_covered": not_covered(rows, problems)}
 
 
 # Reasons that mean "nothing to report": the secrets file (never read) and,
@@ -404,13 +410,14 @@ def not_covered(rows: list[dict[str, Any]], problems: list[dict[str, Any]]) -> d
     """What the scan did not check, as counts.
 
     include_references: references that could not be followed (an include
-    loop included); files: files known to the scan but not checked (unchecked
-    files, references that lead nowhere checkable, root YAML outside the graph);
-    outside_include_graph: root *.yaml files no include reaches.
+    loop included); files: files of the include graph that were not checked
+    (unchecked files and references that lead nowhere checkable). Coverage is
+    the include graph only: outside_include_graph counts root *.yaml files no
+    include reaches, which HA never loads, and is never part of files.
     """
     outside = sum(1 for row in rows if row.get("reason") == "outside_include_graph")
     unchecked = sum(1 for row in rows if is_warning(row))
     # A target referenced twice is one file; problems without a target count once each.
     lost = len({item.get("target") or f"#{index}" for index, item in enumerate(problems)
                 if item.get("reason") not in ("include_loop", "invalid_include")})
-    return {"include_references": len(problems), "files": unchecked + lost + outside, "outside_include_graph": outside}
+    return {"include_references": len(problems), "files": unchecked + lost, "outside_include_graph": outside}

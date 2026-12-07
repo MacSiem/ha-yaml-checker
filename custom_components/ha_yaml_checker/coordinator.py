@@ -50,7 +50,11 @@ def _problems(result: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def coverage(result: dict[str, Any] | None) -> dict[str, int | None]:
-    """Files not checked and root YAML outside the include graph (None for 5.3 results)."""
+    """Files of the include graph not checked, and root YAML outside it (None for 5.3 results).
+
+    Root YAML outside the graph is information only: HA never loads it, so it
+    is not part of files_not_covered.
+    """
     rows = (result or {}).get("files", [])
     if (result or {}).get("scope") != "include_graph":
         return {"files_not_covered": None, "outside_include_graph": None}
