@@ -1,4 +1,4 @@
-## 5.4.0 (Unreleased)
+## 5.4.0 (2026-12-07)
 
 - Add three small card sizes for dashboards: `variant: button`, `tile` and `compact`. They show the YAML syntax errors from the last file scan, with files that could not be checked as separate warnings, how many files were checked and the time of the scan. They fit next to bubble or Mushroom buttons, and a tap opens the full YAML Checker in a dialog. Without `variant` the card looks and behaves exactly as before.
 - Errors and warnings are never added together. The colour is red only for a YAML syntax error, amber when a file could not be checked, green only after a complete check, and neutral before the first scan. On very narrow cards the YAML Checker icon in the state colour sits next to the number.
