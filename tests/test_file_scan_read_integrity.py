@@ -13,8 +13,8 @@ SPEC.loader.exec_module(MODULE)
 class ScanReadIntegrity(unittest.TestCase):
     def row(self,root):
         response=MODULE.scan_files(root)
-        self.assertEqual(response["schema"],"ha-yaml-file-scan-v1")
-        self.assertEqual(response["scope"],"top_level_syntax_only")
+        self.assertEqual(response["schema"],"ha-yaml-file-scan-v2")
+        self.assertEqual(response["scope"],"include_graph")
         self.assertNotIn("PRIVATE-CANARY",repr(response))
         return next(item for item in response["files"] if item["file"]=="configuration.yaml")
 

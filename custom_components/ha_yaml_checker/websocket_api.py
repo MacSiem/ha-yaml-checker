@@ -53,7 +53,7 @@ async def ws_scan_files(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Read only the allowlisted top-level files in an executor."""
+    """Follow the include graph read-only, in an executor."""
     if not _available(hass, connection, msg):
         return
     entry = next(entry for entry in hass.config_entries.async_entries(DOMAIN) if entry.state is ConfigEntryState.LOADED)

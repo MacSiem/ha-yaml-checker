@@ -16,6 +16,8 @@ async def async_get_config_entry_diagnostics(hass, entry):
     coordinator = runtime.coordinator
     options = entry.options
     rows = (coordinator.result or {}).get("files", []) if coordinator else []
+    problems = (coordinator.result or {}).get("include_problems", []) if coordinator else []
+    problems = [item for item in problems if isinstance(item, dict)] if isinstance(problems, list) else []
     return {
         "version": VERSION,
         "options": {
@@ -32,7 +34,11 @@ async def async_get_config_entry_diagnostics(hass, entry):
             "warnings": coordinator.warnings if coordinator else None,
             "files_scanned": coordinator.files_scanned if coordinator else None,
             "include_references_not_checked": coordinator.include_references if coordinator else None,
+            "files_not_covered": coordinator.files_not_covered if coordinator else None,
+            "outside_include_graph": coordinator.outside_include_graph if coordinator else None,
+            "scope": str((coordinator.result or {}).get("scope")) if coordinator and coordinator.result else None,
             "statuses": dict(Counter(str(row.get("status")) for row in rows)),
             "skip_reasons": dict(Counter(str(row.get("reason")) for row in rows if row.get("status") == "skipped")),
+            "include_problem_reasons": dict(Counter(str(item.get("reason")) for item in problems)),
         },
     }

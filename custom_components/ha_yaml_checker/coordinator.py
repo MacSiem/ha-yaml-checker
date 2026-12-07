@@ -12,7 +12,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_MAX_ISSUES, DOMAIN, EVENT_SCAN_COMPLETED
-from .syntax import scan_files
+from .syntax import is_warning, not_covered, scan_files
 
 SIGNAL_UPDATE = f"{DOMAIN}_scan_updated"
 ISSUE_ID = "yaml_syntax_error"
@@ -26,27 +26,42 @@ _REASON_MESSAGES = {
     "too_complex": "File is too complex to check",
     "read_error": "File changed or could not be read completely",
     "invalid_encoding": "File is not valid UTF-8",
+    "scan_limit": "Scan limit reached",
+    "outside_config": "Include points outside the configuration folder or through a link",
+    "include_loop": "Include loop",
+    "too_deep": "Includes are nested too deeply",
+    "invalid_include": "Include tag without a file name",
 }
+_is_warning = is_warning
 
 
-def _is_warning(row: dict[str, Any]) -> bool:
-    """A file that could not be checked, except expected absences."""
-    if row.get("status") in ("pass", "fail"):
-        return False
-    reason = row.get("reason")
-    return not (row.get("status") == "skipped" and (
-        reason == "secret_file" or (reason == "missing" and row.get("file") != "configuration.yaml")))
-
-
-def include_references(result: dict[str, Any] | None) -> int | None:
-    """Number of !include references the scan did not open (None when unknown)."""
-    value = ((result or {}).get("not_covered") or {}).get("include_references")
+def _count(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-def summarize(result: dict[str, Any] | None, max_issues: int = DEFAULT_MAX_ISSUES) -> dict[str, Any]:
-    """Bounded scan summary: fixed filenames, counts and locations only."""
+def include_references(result: dict[str, Any] | None) -> int | None:
+    """Include references the scan could not follow (None when unknown)."""
+    return _count(((result or {}).get("not_covered") or {}).get("include_references"))
+
+
+def _problems(result: dict[str, Any] | None) -> list[dict[str, Any]]:
+    value = (result or {}).get("include_problems")
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def coverage(result: dict[str, Any] | None) -> dict[str, int | None]:
+    """Files not checked and root YAML outside the include graph (None for 5.3 results)."""
     rows = (result or {}).get("files", [])
+    if (result or {}).get("scope") != "include_graph":
+        return {"files_not_covered": None, "outside_include_graph": None}
+    counts = not_covered(rows, _problems(result))
+    return {"files_not_covered": counts["files"], "outside_include_graph": counts["outside_include_graph"]}
+
+
+def summarize(result: dict[str, Any] | None, max_issues: int = DEFAULT_MAX_ISSUES) -> dict[str, Any]:
+    """Bounded scan summary: config-relative file names, counts and locations only."""
+    rows = (result or {}).get("files", [])
+    problems = _problems(result)
     issues: list[dict[str, Any]] = []
     for row in rows:
         if row.get("status") == "fail":
@@ -56,15 +71,23 @@ def summarize(result: dict[str, Any] | None, max_issues: int = DEFAULT_MAX_ISSUE
             reason = row.get("reason")
             issues.append({"file": row.get("file"), "line": None, "column": None, "severity": "warning",
                            "reason": reason, "message": _REASON_MESSAGES.get(reason, "File was not checked")})
+    for item in problems:
+        # Attributed to the file and line of the include that could not be followed.
+        reason = item.get("reason")
+        issues.append({"file": item.get("file"), "line": item.get("line"), "column": item.get("column"),
+                       "severity": "warning", "reason": reason,
+                       "message": _REASON_MESSAGES.get(reason, "Include was not followed")})
+    cover = coverage(result)
     return {
-        "scope": "top_level_syntax_only",
+        "scope": (result or {}).get("scope") or "top_level_syntax_only",
         "files_scanned": sum(1 for row in rows if row.get("status") in ("pass", "fail")),
         "errors": sum(1 for row in rows if row.get("status") == "fail"),
-        "warnings": sum(1 for row in rows if _is_warning(row)),
+        "warnings": sum(1 for row in rows if _is_warning(row)) + len(problems),
+        "files_not_covered": cover["files_not_covered"],
         "issues": issues[:max_issues],
         "truncated": len(issues) > max_issues,
-        # What the scan does not check: included files are never opened.
-        "not_covered": {"include_references": include_references(result)},
+        "not_covered": {"include_references": include_references(result),
+                        "files": cover["files_not_covered"], "outside_include_graph": cover["outside_include_graph"]},
     }
 
 
@@ -79,6 +102,8 @@ class ScanCoordinator:
         self.warnings: int | None = None
         self.files_scanned: int | None = None
         self.include_references: int | None = None
+        self.files_not_covered: int | None = None
+        self.outside_include_graph: int | None = None
         self._lock = asyncio.Lock()
 
     async def async_scan(self, scanner=None, authorized=None) -> dict[str, Any]:
@@ -88,13 +113,15 @@ class ScanCoordinator:
                 return result
             rows = result.get("files", [])
             failures = [row for row in rows if row.get("status") == "fail"]
-            incomplete = not rows or any(_is_warning(row) for row in rows)
+            incomplete = not rows or any(_is_warning(row) for row in rows) or bool(_problems(result))
             self.problem = True if failures else None if incomplete else False
             self.last_checked = dt_util.utcnow()
             self.result = result
             counts = summarize(result, 0)
             self.errors, self.warnings, self.files_scanned = counts["errors"], counts["warnings"], counts["files_scanned"]
             self.include_references = include_references(result)
+            cover = coverage(result)
+            self.files_not_covered, self.outside_include_graph = cover["files_not_covered"], cover["outside_include_graph"]
             if failures:
                 ir.async_create_issue(self.hass, DOMAIN, ISSUE_ID, is_fixable=False,
                     severity=ir.IssueSeverity.WARNING, translation_key="yaml_syntax_error")
@@ -103,6 +130,7 @@ class ScanCoordinator:
             async_dispatcher_send(self.hass, SIGNAL_UPDATE)
             self.hass.bus.async_fire(EVENT_SCAN_COMPLETED, {
                 "files_scanned": self.files_scanned, "errors": self.errors, "warnings": self.warnings,
+                "files_not_covered": self.files_not_covered,
             })
             return result
 

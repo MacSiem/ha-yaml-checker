@@ -1,4 +1,4 @@
-"""Latest actual file scan: time, confirmed syntax errors, warnings and file count."""
+"""Latest actual file scan: time, confirmed syntax errors, warnings, file count and coverage."""
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory
 
@@ -54,7 +54,7 @@ class Warnings(YAMLCheckerEntity, SensorEntity):
 
 
 class FilesScanned(YAMLCheckerEntity, SensorEntity):
-    """Top-level files whose syntax was checked; included files are counted, not opened."""
+    """Files whose syntax was checked, following the include graph from configuration.yaml."""
 
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -70,4 +70,9 @@ class FilesScanned(YAMLCheckerEntity, SensorEntity):
     def extra_state_attributes(self):
         if self.coordinator.files_scanned is None:
             return None
-        return {"includes_not_checked": self.coordinator.include_references}
+        # files_not_covered: files the scan knows of but did not check (root YAML
+        # outside the include graph included); includes_not_checked: include
+        # references it could not follow.
+        return {"files_not_covered": self.coordinator.files_not_covered,
+                "outside_include_graph": self.coordinator.outside_include_graph,
+                "includes_not_checked": self.coordinator.include_references}

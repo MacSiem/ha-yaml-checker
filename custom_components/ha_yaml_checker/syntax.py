@@ -1,9 +1,16 @@
-"""Bounded YAML syntax parsing without construction, evaluation, or file I/O."""
+"""Bounded YAML syntax parsing without construction or evaluation.
+
+``check_syntax`` never touches files. ``scan_files`` follows Home Assistant's
+include graph from configuration.yaml, read-only, inside the config folder.
+"""
 
 from __future__ import annotations
 
+import errno
+import fnmatch
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import stat
 from typing import Any
@@ -13,12 +20,13 @@ import yaml
 MAX_BYTES = 65536
 MAX_EVENTS = 20000
 MAX_FILE_BYTES = 2_000_000
-FILE_NAMES = (
-    "configuration.yaml", "automations.yaml", "scripts.yaml", "scenes.yaml",
-    "groups.yaml", "customize.yaml", "ui-lovelace.yaml",
-)
-# Home Assistant include tags. The scan never opens what they point to; it only
-# counts them so the result can say honestly what was not checked.
+# Bounds of one scan: include depth, files opened and bytes read in total.
+MAX_DEPTH = 20
+MAX_FILES = 2000
+MAX_TOTAL_BYTES = 64_000_000
+ROOT_FILE = "configuration.yaml"
+SECRET_FILE = "secrets.yaml"
+# Home Assistant include tags (homeassistant/util/yaml/loader.py).
 INCLUDE_TAG = re.compile(r"!include(?:_dir_(?:list|named|merge_list|merge_named))?")
 
 
@@ -60,58 +68,349 @@ def check_syntax(source: str, *, max_bytes: int = MAX_BYTES, max_events: int = M
     return {"schema": "ha-yaml-syntax-v1", "status": "valid"}
 
 
-def scan_files(config_dir: Path) -> dict[str, Any]:
-    """Parse allowlisted top-level config files; never return file content or paths."""
-    rows = []
-    for name in FILE_NAMES:
-        path = config_dir / name
-        result: dict[str, Any] = {"file": name, "status": "skipped"}
+
+class _ConfigTree:
+    """Read-only access to files below one folder, never through a symbolic link.
+
+    Every path is opened component by component from the folder's descriptor
+    with O_NOFOLLOW, so neither ``..`` nor a link (file or folder) can lead
+    outside, and nothing can be swapped in between a check and the read.
+    """
+
+    def __init__(self, config_dir: Path) -> None:
+        self.lexical = os.path.normpath(os.path.abspath(str(config_dir)))
+        self.real = os.path.realpath(self.lexical)
+        self.fd = os.open(self.lexical, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        self.bytes_read = 0
+
+    def close(self) -> None:
+        os.close(self.fd)
+
+    def relative(self, base: str, value: str) -> str | None:
+        """Config-relative POSIX path for an include value, or None outside the folder."""
+        if os.path.isabs(value):
+            target = os.path.normpath(value)
+            for root in (self.lexical, self.real):
+                if target == root:
+                    return ""
+                if target.startswith(root.rstrip(os.sep) + os.sep):
+                    return PurePosixPath(*Path(os.path.relpath(target, root)).parts).as_posix()
+            return None
+        joined = posixpath.normpath(posixpath.join(posixpath.dirname(base), value.replace(os.sep, "/")))
+        if joined == ".":
+            return ""
+        if joined == ".." or joined.startswith("../") or joined.startswith("/"):
+            return None
+        return joined
+
+    def link_reason(self, rel: str) -> str:
+        """Reason for a path that could not be opened without following a link.
+
+        Only resolves the path to name the reason; the target is never opened.
+        """
+        real = os.path.realpath(os.path.join(self.lexical, *rel.split("/")))
+        inside = real == self.real or real.startswith(self.real.rstrip(os.sep) + os.sep)
+        return "unreadable_or_symlink" if inside else "outside_config"
+
+    def _open_dir(self, parts: list[str]) -> int:
+        fd = os.dup(self.fd)
         try:
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK)
+            for part in parts:
+                nxt = os.open(part, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=fd)
+                os.close(fd)
+                fd = nxt
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+    def open_dir(self, rel: str) -> int:
+        return self._open_dir([part for part in rel.split("/") if part])
+
+    def read(self, rel: str) -> tuple[bytes | None, str | None]:
+        """(content, None) or (None, reason). Reasons are fixed codes."""
+        parts = [part for part in rel.split("/") if part]
+        if not parts:
+            return None, "not_regular_file"
+        try:
+            dir_fd = self._open_dir(parts[:-1])
         except FileNotFoundError:
-            result["reason"] = "missing"
-            rows.append(result)
-            continue
+            return None, "missing"
+        except OSError as error:
+            return None, "missing" if error.errno == errno.ENOENT else self.link_reason(rel)
+        try:
+            fd = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK, dir_fd=dir_fd)
+        except FileNotFoundError:
+            return None, "missing"
         except OSError:
-            result["reason"] = "unreadable_or_symlink"
-            rows.append(result)
-            continue
+            return None, self.link_reason(rel)
+        finally:
+            os.close(dir_fd)
         try:
             with os.fdopen(fd, "rb") as file:
                 info = os.fstat(file.fileno())
                 if not stat.S_ISREG(info.st_mode):
-                    result["reason"] = "not_regular_file"
-                elif info.st_size > MAX_FILE_BYTES:
-                    result["reason"] = "too_large"
-                else:
-                    raw = file.read(MAX_FILE_BYTES + 1)
-                    if len(raw) > MAX_FILE_BYTES:
-                        result["reason"] = "too_large"
-                    else:
-                        after = os.fstat(file.fileno())
-                        # A syntactically valid prefix does not prove a complete scan.
-                        before_identity = (info.st_dev, info.st_ino, info.st_size,
-                                           info.st_mtime_ns, info.st_ctime_ns)
-                        after_identity = (after.st_dev, after.st_ino, after.st_size,
-                                          after.st_mtime_ns, after.st_ctime_ns)
-                        if len(raw) != info.st_size or before_identity != after_identity:
-                            result["reason"] = "read_error"
-                        else:
-                            try:
-                                parsed = check_syntax(raw.decode("utf-8-sig"), max_bytes=MAX_FILE_BYTES,
-                                                      max_events=100000, count_includes=True)
-                            except UnicodeDecodeError:
-                                result["reason"] = "invalid_encoding"
-                            else:
-                                result["status"] = "pass" if parsed["status"] == "valid" else "fail" if parsed["status"] == "invalid" else "skipped"
-                                for key in ("line", "column", "reason", "includes"):
-                                    if key in parsed:
-                                        result[key] = parsed[key]
+                    return None, "not_regular_file"
+                if info.st_size > MAX_FILE_BYTES:
+                    return None, "too_large"
+                if self.bytes_read + info.st_size > MAX_TOTAL_BYTES:
+                    return None, "scan_limit"
+                raw = file.read(MAX_FILE_BYTES + 1)
+                self.bytes_read += len(raw)
+                if len(raw) > MAX_FILE_BYTES:
+                    return None, "too_large"
+                after = os.fstat(file.fileno())
+                # A syntactically valid prefix does not prove a complete scan.
+                before_identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                after_identity = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                if len(raw) != info.st_size or before_identity != after_identity:
+                    return None, "read_error"
+                return raw, None
         except OSError:
-            result = {"file": name, "status": "skipped", "reason": "read_error"}
-        rows.append(result)
-    rows.append({"file": "secrets.yaml", "status": "skipped", "reason": "secret_file"})
-    # Honest scope: files reached through !include (packages included) are not
-    # opened. Only their number is reported; it is known for parsed files only.
-    return {"schema": "ha-yaml-file-scan-v1", "scope": "top_level_syntax_only", "files": rows,
-            "not_covered": {"include_references": sum(row.get("includes", 0) for row in rows)}}
+            return None, "read_error"
+
+    def yaml_files(self, rel: str, depth_left: int) -> tuple[list[str], list[tuple[str, str]], str | None]:
+        """YAML files below a folder as Home Assistant's _find_files sees them.
+
+        Returns (files, skipped, reason). Hidden names are skipped and folders
+        are walked without following links, like os.walk does for HA. skipped
+        holds (path, reason) for a linked *.yaml (never opened) and for
+        folders deeper than the depth limit.
+        """
+        try:
+            fd = self.open_dir(rel)
+        except FileNotFoundError:
+            return [], [], "missing"
+        except OSError as error:
+            return [], [], "missing" if error.errno == errno.ENOENT else self.link_reason(rel)
+        files: list[str] = []
+        skipped: list[tuple[str, str]] = []
+
+        def walk(dir_fd: int, prefix: str, left: int) -> None:
+            with os.scandir(dir_fd) as entries:
+                rows = sorted(entries, key=lambda entry: entry.name)
+            for entry in rows:
+                if entry.name.startswith("."):
+                    continue
+                path = f"{prefix}/{entry.name}" if prefix else entry.name
+                if entry.is_symlink():
+                    if fnmatch.fnmatch(entry.name, "*.yaml"):
+                        skipped.append((path, self.link_reason(path)))
+                elif entry.is_dir(follow_symlinks=False):
+                    if left <= 0:
+                        skipped.append((path, "too_deep"))
+                        continue
+                    child = os.open(entry.name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
+                    try:
+                        walk(child, path, left - 1)
+                    finally:
+                        os.close(child)
+                elif entry.is_file(follow_symlinks=False) and fnmatch.fnmatch(entry.name, "*.yaml"):
+                    files.append(path)
+
+        try:
+            walk(fd, rel, depth_left)
+        except OSError:
+            return files, skipped, "read_error"
+        finally:
+            os.close(fd)
+        return files, skipped, None
+
+    def root_yaml(self) -> list[str]:
+        """Names of *.yaml files directly in the config folder (links included, never opened)."""
+        with os.scandir(self.fd) as entries:
+            return sorted(entry.name for entry in entries if not entry.name.startswith(".")
+                          and fnmatch.fnmatch(entry.name, "*.yaml")
+                          and (entry.is_symlink() or entry.is_file(follow_symlinks=False)))
+
+
+def _references(source: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Include references of a valid file: (tag, value, line, column), plus malformed ones."""
+    refs: list[dict[str, Any]] = []
+    bad: list[dict[str, Any]] = []
+    for event in yaml.parse(source):
+        tag = getattr(event, "tag", None)
+        if not (isinstance(tag, str) and INCLUDE_TAG.fullmatch(tag)):
+            continue
+        mark = event.start_mark
+        where = {"tag": tag, "line": mark.line + 1, "column": mark.column + 1}
+        value = getattr(event, "value", None)
+        if isinstance(event, yaml.ScalarEvent) and isinstance(value, str) and value.strip():
+            refs.append({**where, "value": value.strip()})
+        else:
+            bad.append(where)
+    return refs, bad
+
+
+def _lovelace_files(source: str) -> list[dict[str, Any]]:
+    """YAML-mode dashboards named in configuration.yaml (paths relative to the config folder)."""
+    try:
+        root = yaml.compose(source, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return []
+
+    def get(node, key):
+        if isinstance(node, yaml.MappingNode):
+            for key_node, value_node in node.value:
+                if isinstance(key_node, yaml.ScalarNode) and key_node.value == key:
+                    return value_node
+        return None
+
+    lovelace = get(root, "lovelace")
+    found: list[dict[str, Any]] = []
+    mode = get(lovelace, "mode")
+    if isinstance(mode, yaml.ScalarNode) and mode.value == "yaml":
+        found.append({"tag": "lovelace", "value": "ui-lovelace.yaml", "line": mode.start_mark.line + 1,
+                      "column": mode.start_mark.column + 1})
+    dashboards = get(lovelace, "dashboards")
+    if isinstance(dashboards, yaml.MappingNode):
+        for _key, dashboard in dashboards.value:
+            filename = get(dashboard, "filename")
+            if isinstance(filename, yaml.ScalarNode) and filename.tag == "tag:yaml.org,2002:str" and filename.value.strip():
+                found.append({"tag": "lovelace", "value": filename.value.strip(), "line": filename.start_mark.line + 1,
+                              "column": filename.start_mark.column + 1})
+    return found
+
+
+def scan_files(config_dir: Path) -> dict[str, Any]:
+    """Check the YAML syntax of every file Home Assistant loads through includes.
+
+    Starts at configuration.yaml and follows !include and the four
+    !include_dir_* tags recursively (and YAML-mode dashboards), only inside the
+    config folder and never through a symbolic link. secrets.yaml is never
+    opened and !secret stays an opaque tag. Rows carry config-relative paths,
+    statuses, fixed reason codes and line/column numbers; never file content.
+    Problems that stop a reference from being followed are attributed to the
+    file and line of the include.
+    """
+    rows: list[dict[str, Any]] = []
+    problems: list[dict[str, Any]] = []
+    try:
+        tree = _ConfigTree(config_dir)
+    except OSError:
+        rows.append({"file": ROOT_FILE, "status": "skipped", "reason": "read_error"})
+        return _result(rows, problems)
+    seen: dict[str, dict[str, Any]] = {}
+    referenced: set[str] = set()
+    chain: list[str] = []
+
+    def problem(origin: dict[str, Any], reason: str, target: str | None = None) -> None:
+        item = {"file": origin["file"], "line": origin["line"], "column": origin["column"],
+                "tag": origin["tag"], "reason": reason}
+        if target is not None:
+            item["target"] = target
+        problems.append(item)
+
+    def visit(rel: str, depth: int, origin: dict[str, Any] | None) -> None:
+        referenced.add(rel)
+        if posixpath.basename(rel) == SECRET_FILE:
+            return  # never opened; reported once below
+        if rel in chain:
+            problem(origin, "include_loop", rel)
+            return
+        if rel in seen:
+            return
+        if depth > MAX_DEPTH:
+            problem(origin, "too_deep", rel)
+            return
+        if len(seen) >= MAX_FILES:
+            problem(origin, "scan_limit", rel)
+            return
+        raw, reason = tree.read(rel)
+        if reason in ("missing", "unreadable_or_symlink", "outside_config") and origin is not None:
+            problem(origin, reason, rel)
+            return
+        row: dict[str, Any] = {"file": rel, "status": "skipped"}
+        seen[rel] = row
+        rows.append(row)
+        if reason is not None:
+            row["reason"] = reason
+            return
+        try:
+            source = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            row["reason"] = "invalid_encoding"
+            return
+        parsed = check_syntax(source, max_bytes=MAX_FILE_BYTES, max_events=100000)
+        if parsed["status"] != "valid":
+            row["status"] = "fail" if parsed["status"] == "invalid" else "skipped"
+            for key in ("line", "column", "reason"):
+                if key in parsed:
+                    row[key] = parsed[key]
+            return
+        row["status"] = "pass"
+        refs, bad = _references(source)
+        if rel == ROOT_FILE:
+            refs += _lovelace_files(source)
+        for item in bad:
+            problem({"file": rel, **item}, "invalid_include")
+        chain.append(rel)
+        try:
+            for ref in refs:
+                where = {"file": rel, "tag": ref["tag"], "line": ref["line"], "column": ref["column"]}
+                base = "" if ref["tag"] == "lovelace" else rel
+                target = tree.relative(base, ref["value"])
+                if target is None:
+                    problem(where, "outside_config")
+                    continue
+                if ref["tag"] in ("!include", "lovelace"):
+                    visit(target, depth + 1, where)
+                    continue
+                files, skipped, walk_reason = tree.yaml_files(target, MAX_DEPTH - depth)
+                if walk_reason is not None:
+                    problem(where, walk_reason, target)
+                for name, skip_reason in skipped:
+                    referenced.add(name)
+                    problem(where, skip_reason, name)
+                for name in files:
+                    visit(name, depth + 1, where)
+        finally:
+            chain.pop()
+
+    try:
+        visit(ROOT_FILE, 0, None)
+        # Root *.yaml files the include graph does not reach are listed, never opened.
+        for name in tree.root_yaml():
+            if name != SECRET_FILE and name not in referenced:
+                rows.append({"file": name, "status": "skipped", "reason": "outside_include_graph"})
+    except OSError:
+        rows.append({"file": ".", "status": "skipped", "reason": "read_error"})
+    finally:
+        tree.close()
+    return _result(rows, problems)
+
+
+def _result(rows: list[dict[str, Any]], problems: list[dict[str, Any]]) -> dict[str, Any]:
+    rows.append({"file": SECRET_FILE, "status": "skipped", "reason": "secret_file"})
+    return {"schema": "ha-yaml-file-scan-v2", "scope": "include_graph", "files": rows,
+            "include_problems": problems, "not_covered": not_covered(rows, problems)}
+
+
+# Reasons that mean "nothing to report": the secrets file (never read) and,
+# for results of the 5.3 allowlist, optional files that do not exist.
+_EXPECTED = ("secret_file",)
+
+
+def is_warning(row: dict[str, Any]) -> bool:
+    """A file the scan reached but could not check."""
+    if row.get("status") in ("pass", "fail"):
+        return False
+    reason = row.get("reason")
+    return not (reason in _EXPECTED or reason == "outside_include_graph"
+                or (reason == "missing" and row.get("file") != ROOT_FILE))
+
+
+def not_covered(rows: list[dict[str, Any]], problems: list[dict[str, Any]]) -> dict[str, int]:
+    """What the scan did not check, as counts.
+
+    include_references: references that could not be followed (an include
+    loop included); files: files known to the scan but not checked (unchecked
+    files, references that lead nowhere checkable, root YAML outside the graph);
+    outside_include_graph: root *.yaml files no include reaches.
+    """
+    outside = sum(1 for row in rows if row.get("reason") == "outside_include_graph")
+    unchecked = sum(1 for row in rows if is_warning(row))
+    # A target referenced twice is one file; problems without a target count once each.
+    lost = len({item.get("target") or f"#{index}" for index, item in enumerate(problems)
+                if item.get("reason") not in ("include_loop", "invalid_include")})
+    return {"include_references": len(problems), "files": unchecked + lost + outside, "outside_include_graph": outside}

@@ -281,7 +281,7 @@ async def test_scan_service_returns_bounded_summary_and_updates_entities(hass, m
     assert state.state == "2"
     assert state.attributes["warnings"] == 1 and state.attributes["files_scanned"] == 3
     assert hass.states.get(last_id).state not in ("unknown", "unavailable")
-    assert events and events[-1] == {"files_scanned": 3, "errors": 2, "warnings": 1}
+    assert events and events[-1] == {"files_scanned": 3, "errors": 2, "warnings": 1, "files_not_covered": None}
 
 
 async def test_scan_service_is_admin_only_and_requires_loaded_entry(hass, hass_admin_user, hass_read_only_user, monkeypatch):
@@ -320,7 +320,7 @@ async def test_websocket_scan_updates_issue_sensor_and_fires_counts_only_event(h
     await hass.async_block_till_done()
     issues_id = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_issues_found")
     assert hass.states.get(issues_id).state == "2"
-    assert events == [{"files_scanned": 3, "errors": 2, "warnings": 1}]
+    assert events == [{"files_scanned": 3, "errors": 2, "warnings": 1, "files_not_covered": None}]
 
 
 async def test_daily_scan_option_is_off_by_default_and_runs_when_enabled(hass, monkeypatch):
@@ -387,6 +387,7 @@ async def test_entities_names_categories_icons_and_counts(hass, monkeypatch):
     files = hass.states.get(ids["files_scanned"])
     assert files.state == "3" and files.attributes["state_class"] == "measurement"
     assert files.attributes["includes_not_checked"] == 4
+    assert files.attributes["files_not_covered"] is None and files.attributes["outside_include_graph"] is None
     assert hass.states.get(ids["configuration_problem"]).state == "on"
     # Counts only: no file names, paths or lines in any attribute.
     for entity_id in ids.values():
@@ -399,11 +400,13 @@ async def test_scan_response_reports_what_is_not_covered(hass, monkeypatch):
     monkeypatch.setattr(yaml_coordinator, "scan_files", _scan_with_includes)
     await _setup(hass)
     response = await hass.services.async_call(DOMAIN, "scan", {}, blocking=True, return_response=True)
+    # A 5.3-shaped result keeps its scope; its coverage is unknown, not complete.
     assert response["scope"] == "top_level_syntax_only"
-    assert response["not_covered"] == {"include_references": 4}
+    assert response["not_covered"] == {"include_references": 4, "files": None, "outside_include_graph": None}
+    assert response["files_not_covered"] is None
     monkeypatch.setattr(yaml_coordinator, "scan_files", _scan_with_issues)
     response = await hass.services.async_call(DOMAIN, "scan", {}, blocking=True, return_response=True)
-    assert response["not_covered"] == {"include_references": None}
+    assert response["not_covered"] == {"include_references": None, "files": None, "outside_include_graph": None}
 
 
 async def test_button_press_forwards_to_scan_action_with_presser_context(hass, hass_admin_user, monkeypatch):
@@ -471,3 +474,105 @@ async def test_bundled_card_is_served_with_cache_headers(hass, monkeypatch):
     assert ours and ours[0].cache_headers is True
     # The resource URL changes with the bundle bytes, so caching never serves a stale card.
     assert "&h=" in (await yaml_frontend.versioned_card_url(hass))
+
+
+def _write(root, name, text):
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _config_tree(root, outside):
+    """A synthetic configuration with packages, nested includes and every problem kind."""
+    _write(outside, "private.yaml", "token: PRIVATE-CANARY\n")
+    _write(root, "configuration.yaml",
+           "homeassistant:\n  packages: !include_dir_named packages\n"
+           "api_key: !secret api_key\n"
+           "automation: !include automations.yaml\n"
+           "script: !include scripts.yaml\n"
+           "sensor: !include missing.yaml\n"
+           "escape: !include ../outside/private.yaml\n"
+           "linked: !include linked.yaml\n")
+    _write(root, "secrets.yaml", "api_key: PRIVATE-CANARY\n")
+    _write(root, "packages/heating.yaml", "climate: []\n")
+    _write(root, "packages/rooms/kitchen.yaml", "light: !include ../../lights/kitchen.yaml\n")
+    _write(root, "lights/kitchen.yaml", "- platform: group\n  entities: [broken\n")
+    _write(root, "automations.yaml", "- id: one\n")
+    _write(root, "scripts.yaml", "loop: !include configuration.yaml\n")
+    _write(root, "unused.yaml", "a: 1\n")
+    (root / "linked.yaml").symlink_to(outside / "private.yaml")
+
+
+async def test_scan_follows_the_include_graph_of_a_real_config_tree(hass, tmp_path, monkeypatch):
+    import threading
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.ha_yaml_checker import coordinator as yaml_coordinator
+    from custom_components.ha_yaml_checker import syntax as yaml_syntax
+
+    root, outside = tmp_path / "config", tmp_path / "outside"
+    _config_tree(root, outside)
+    hass.config.config_dir = str(root)
+    threads = []
+    real_scan = yaml_syntax.scan_files
+
+    def recording_scan(path):
+        threads.append(threading.current_thread() is threading.main_thread())
+        return real_scan(path)
+
+    monkeypatch.setattr(yaml_coordinator, "scan_files", recording_scan)
+    entry = await _setup(hass)
+    response = await hass.services.async_call(DOMAIN, "scan", {"max_issues": 50}, blocking=True, return_response=True)
+    await hass.async_block_till_done()
+    # File I/O never runs on the event loop thread.
+    assert threads and not any(threads)
+    assert response["scope"] == "include_graph"
+    # configuration, two packages, the nested light file, automations and scripts.
+    assert response["files_scanned"] == 6
+    assert response["errors"] == 1
+    # missing.yaml, the ../ escape, the escaping link and the include loop.
+    assert response["warnings"] == 4
+    # missing.yaml, the ../ escape, the escaping link, and unused.yaml outside the graph.
+    assert response["files_not_covered"] == 4
+    assert response["not_covered"] == {"include_references": 4, "files": 4, "outside_include_graph": 1}
+    issues = {(issue["file"], issue["line"], issue.get("reason")) for issue in response["issues"]}
+    assert issues == {
+        ("lights/kitchen.yaml", 3, None),
+        ("configuration.yaml", 6, "missing"),
+        ("configuration.yaml", 7, "outside_config"),
+        ("configuration.yaml", 8, "outside_config"),
+        ("scripts.yaml", 1, "include_loop"),
+    }
+    assert "PRIVATE-CANARY" not in repr(response) and str(tmp_path) not in repr(response)
+    registry = er.async_get(hass)
+    ids = {key: registry.async_get_entity_id(domain, DOMAIN, f"{entry.entry_id}_{key}") for domain, key in (
+        ("sensor", "files_scanned"), ("sensor", "issues_found"), ("sensor", "warnings"), ("binary_sensor", "configuration_problem"))}
+    files = hass.states.get(ids["files_scanned"])
+    assert files.state == "6"
+    assert files.attributes["files_not_covered"] == 4 and files.attributes["outside_include_graph"] == 1
+    assert files.attributes["includes_not_checked"] == 4
+    assert hass.states.get(ids["issues_found"]).state == "1"
+    assert hass.states.get(ids["warnings"]).state == "4"
+    assert hass.states.get(ids["configuration_problem"]).state == "on"
+
+
+async def test_complete_clean_include_graph_reports_full_coverage(hass, tmp_path):
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.ha_yaml_checker.diagnostics import async_get_config_entry_diagnostics
+
+    root = tmp_path / "config"
+    _write(root, "configuration.yaml", "homeassistant:\n  packages: !include_dir_named packages\nautomation: !include automations.yaml\n")
+    _write(root, "packages/a.yaml", "input_boolean: {}\n")
+    _write(root, "automations.yaml", "[]\n")
+    _write(root, "secrets.yaml", "x: PRIVATE-CANARY\n")
+    hass.config.config_dir = str(root)
+    entry = await _setup(hass)
+    await hass.async_block_till_done()
+    registry = er.async_get(hass)
+    files = hass.states.get(registry.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_files_scanned"))
+    assert files.state == "3" and files.attributes["files_not_covered"] == 0
+    problem = registry.async_get_entity_id("binary_sensor", DOMAIN, f"{entry.entry_id}_configuration_problem")
+    assert hass.states.get(problem).state == "off"
+    scan = (await async_get_config_entry_diagnostics(hass, entry))["last_scan"]
+    assert (scan["scope"], scan["files_scanned"], scan["files_not_covered"], scan["outside_include_graph"]) == ("include_graph", 3, 0, 0)
+    assert scan["include_problem_reasons"] == {}
+    assert ".yaml" not in repr(scan) and "/" not in repr(scan)

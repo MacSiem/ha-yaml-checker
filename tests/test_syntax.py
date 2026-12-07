@@ -46,10 +46,10 @@ class SyntaxTests(unittest.TestCase):
     def test_large_source_is_unsupported(self) -> None:
         self.assertEqual(MODULE.check_syntax("a" * 65537)["reason"], "too_large")
 
-    def test_file_scan_is_allowlisted_and_redacted(self) -> None:
+    def test_file_scan_follows_includes_and_redacts(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "configuration.yaml").write_text("automation: !include automations.yaml\n")
+            (root / "configuration.yaml").write_text("automation: !include automations.yaml\nscript: !include scripts.yaml\n")
             (root / "automations.yaml").write_text("password: PRIVATE-CANARY\na: [broken\n")
             (root / "secrets.yaml").write_text("secret: PRIVATE-CANARY\n")
             result = MODULE.scan_files(root)
@@ -57,7 +57,9 @@ class SyntaxTests(unittest.TestCase):
             self.assertEqual(files["configuration.yaml"]["status"], "pass")
             self.assertEqual(files["automations.yaml"]["status"], "fail")
             self.assertEqual(files["secrets.yaml"], {"file": "secrets.yaml", "status": "skipped", "reason": "secret_file"})
-            self.assertEqual(files["scripts.yaml"]["reason"], "missing")
+            self.assertNotIn("scripts.yaml", files, "a missing include target is not a file row")
+            self.assertEqual([(item["file"], item["line"], item["reason"], item["target"]) for item in result["include_problems"]],
+                             [("configuration.yaml", 2, "missing", "scripts.yaml")])
             self.assertNotIn("PRIVATE-CANARY", repr(result))
 
     def test_file_scan_does_not_follow_symlink(self) -> None:
@@ -69,24 +71,23 @@ class SyntaxTests(unittest.TestCase):
             self.assertEqual(row["status"], "skipped")
 
 
-    def test_file_scan_counts_include_references_without_paths(self) -> None:
+    def test_file_scan_reports_paths_relative_to_the_config_folder_only(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "configuration.yaml").write_text(
-                "homeassistant:\n  packages: !include_dir_named PRIVATE-packages\n"
-                "automation: !include automations.yaml\nscript: !include scripts.yaml\n"
-                "sensor: !include_dir_merge_list sensors/\napi_key: !secret PRIVATE-CANARY\n")
-            (root / "automations.yaml").write_text("- id: one\n  action: !include_dir_list PRIVATE-actions\n")
-            (root / "scripts.yaml").write_text("broken: [\n  x: !include never-counted.yaml\n")
+                "homeassistant:\n  packages: !include_dir_named packages\n"
+                "automation: !include automations.yaml\napi_key: !secret PRIVATE-CANARY\n")
+            (root / "packages").mkdir()
+            (root / "packages" / "lights.yaml").write_text("light: []\n")
+            (root / "automations.yaml").write_text("- id: one\n")
             result = MODULE.scan_files(root)
-            files = {row["file"]: row for row in result["files"]}
-            self.assertEqual(files["configuration.yaml"]["includes"], 4)
-            self.assertEqual(files["automations.yaml"]["includes"], 1)
-            self.assertNotIn("includes", files["scripts.yaml"], "a failed parse has no reliable count")
-            self.assertEqual(result["not_covered"], {"include_references": 5})
-            self.assertEqual(result["scope"], "top_level_syntax_only")
+            self.assertEqual(result["schema"], "ha-yaml-file-scan-v2")
+            self.assertEqual(result["scope"], "include_graph")
+            self.assertEqual([row["file"] for row in result["files"] if row["status"] == "pass"],
+                             ["configuration.yaml", "packages/lights.yaml", "automations.yaml"])
+            self.assertEqual(result["not_covered"], {"include_references": 0, "files": 0, "outside_include_graph": 0})
             self.assertNotIn("PRIVATE", repr(result))
-            self.assertNotIn("/", repr(result))
+            self.assertNotIn(directory, repr(result))
 
     def test_paste_check_keeps_its_contract_without_include_counts(self) -> None:
         self.assertEqual(MODULE.check_syntax("a: !include b.yaml\n"), {"schema": "ha-yaml-syntax-v1", "status": "valid"})
