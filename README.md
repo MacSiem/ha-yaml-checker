@@ -11,7 +11,7 @@ configuration includes.
 
 [![Version](https://img.shields.io/github/v/release/MacSiem/ha-yaml-checker)](https://github.com/MacSiem/ha-yaml-checker/releases) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Current version: **5.4.2**. Requires Home Assistant 2025.2 or later. Version 5.4.2 needs nothing from you when you update: a Dashboard (card-only) install keeps working and updating, and with the integration next to it the card loads from one copy by itself (see [Nothing to do when you update](#nothing-to-do-when-you-update)). Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)), scan warning and file count sensors, and a file scan that follows `!include` and packages from `configuration.yaml` and says exactly what it covers (see [What the file scan covers](#what-the-file-scan-covers)).
+Current version: **5.4.3**. Requires Home Assistant 2025.2 or later. Version 5.4.3 tells you about new YAML syntax errors without an automation (see [Notifications](#notifications)) and every repair says what to do. Version 5.4.2 needs nothing from you when you update: a Dashboard (card-only) install keeps working and updating, and with the integration next to it the card loads from one copy by itself (see [Nothing to do when you update](#nothing-to-do-when-you-update)). Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)), scan warning and file count sensors, and a file scan that follows `!include` and packages from `configuration.yaml` and says exactly what it covers (see [What the file scan covers](#what-the-file-scan-covers)).
 
 ## How it works
 
@@ -137,7 +137,7 @@ sidebar panel.
 - **YAML-managed resources** are never edited. The integration adds the card as
   a frontend module only when your resources do not list a copy that can load.
   To list the integration's copy yourself, use
-  `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.2` with `type: module`.
+  `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.3` with `type: module`.
 - Removing or disabling the integration hands the card back to the Dashboard
   entry, if it is still installed.
 
@@ -145,6 +145,19 @@ HACS keeps an installed entry in its category. Only if you deliberately want
 the Dashboard entry itself to become an Integration entry: remove it in HACS,
 restart, download YAML Checker as an Integration, restart again and add the
 integration. Your cards keep their settings.
+
+### Which copy of the card loads
+
+With both the Dashboard download and the integration installed, the card loads
+from the newer copy, and from the integration's copy when both have the same
+version. While the card runs from a copy outside the integration (the HACS
+Dashboard download, or a copy you put under `/local`), administrators see a
+short notice in the full card. It changes nothing by itself; close it with the
+× in its corner (remembered in that browser). To keep only the integration's
+copy, remove the YAML Checker **Dashboard** entry in HACS and reload the
+browser: the integration takes over the same dashboard resource, and your
+cards keep their settings. A copy at another path under `/local` is yours to
+remove in Settings → Dashboards → Resources.
 
 ## Instalacja
 
@@ -184,7 +197,7 @@ sensory, wyniki małych rozmiarów karty i panel boczny.
 - **Zasoby zarządzane w YAML** nie są edytowane. Integracja dodaje kartę jako
   moduł frontendu tylko wtedy, gdy zasoby nie wskazują działającej kopii.
   Kopię integracji możesz wpisać sam:
-  `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.2` z `type: module`.
+  `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.3` z `type: module`.
 - Usunięcie albo wyłączenie integracji oddaje kartę wpisowi Dashboard, jeśli
   jest zainstalowany.
 
@@ -192,6 +205,18 @@ HACS zostawia zainstalowany wpis w jego kategorii. Tylko jeśli świadomie chces
 zmienić sam wpis Dashboard na Integration: usuń go w HACS, uruchom HA ponownie,
 pobierz YAML Checker jako Integration, uruchom ponownie i dodaj integrację.
 Karty zachowują ustawienia.
+
+### Która kopia karty się ładuje
+
+Gdy zainstalowane są pobranie Dashboard i integracja, karta ładuje się z
+nowszej kopii, a przy tej samej wersji z kopii integracji. Dopóki karta działa
+z kopii spoza integracji (pobranie HACS Dashboard albo kopia, którą umieściłeś
+w `/local`), administratorzy widzą w pełnej karcie krótką informację. Sama
+niczego nie zmienia; zamknij ją przyciskiem × w rogu (zapamiętane w tej
+przeglądarce). Żeby została tylko kopia integracji, usuń w HACS wpis YAML
+Checker typu **Dashboard** i odśwież przeglądarkę: integracja przejmie ten sam
+zasób dashboardu, a karty zachowają ustawienia. Kopię pod inną ścieżką w
+`/local` usuwasz sam w Ustawienia → Dashboardy → Zasoby.
 
 ### Upgrade and removal
 
@@ -350,6 +375,7 @@ YAML Checker**.
 | `binary_sensor.yaml_checker_configuration_problem` | On when a syntax error was found; unknown when the scan was incomplete |
 | `button.yaml_checker_check` | Runs a scan through `ha_yaml_checker.scan` as the person who pressed it (administrators only) |
 | `ha_yaml_checker.scan` | Action (administrators and automations only) that runs a scan and can return a summary |
+| `ha_yaml_checker.send_test_notification` | Action (administrators only) that sends one test message to Home Assistant notifications and the notify services chosen in the options |
 | `ha_yaml_checker_scan_completed` | Event fired after every scan with `files_scanned`, `errors`, `warnings` and `files_not_covered` counts only |
 
 The error, warning and file counters have a measurement state class, so Home
@@ -398,6 +424,47 @@ actions:
 ```
 
 Replace `notify.notify` with your own notification action.
+
+### Notifications
+
+Out of the box the integration tells you when a file scan finds a **new** YAML
+syntax error, with no automation to write. After any scan (at start-up, from
+the card, the **Check** button, the action or the daily scan) it compares the
+files with a syntax error with the previous scan. When a file has a new error,
+one Home Assistant notification lists how many files have an error, the first
+files and lines and where to look (YAML Checker → **Files**). There is never
+more than one, the same errors are not announced again (also after a restart),
+and it disappears by itself when a scan finds no syntax errors.
+
+In Settings → Devices & services → YAML Checker → **Configure**:
+
+- **Notify me about new YAML syntax errors** – on by default.
+- **Also send to these notify services (phones)** – optional; the list shows
+  the `notify.*` services you have. A service that no longer exists is skipped
+  with a warning in the log, and one that fails does not stop the others.
+- **Send a test notification after saving** – sends one test message. The same
+  test is the administrator-only action `ha_yaml_checker.send_test_notification`.
+
+The notification contains file names relative to the configuration folder and
+line numbers, never file contents or secrets. Only the names of files already
+announced are stored, so that a restart does not repeat them.
+
+### Repairs
+
+Each repair says what went wrong and what to do, and disappears by itself when
+a scan finds the problem fixed:
+
+- **YAML syntax error in a configuration file** – open YAML Checker → Files,
+  correct the file at the line shown and scan again.
+- **YAML Checker cannot read configuration.yaml** – the file is missing, a
+  symbolic link, too large, not UTF-8 or changed while it was read; nothing else
+  can be checked until it can be read.
+- **An !include cannot be followed** – an include loop, or a path outside the
+  configuration folder or through a symbolic link; Home Assistant skips such an
+  include. The repair names the file and line of the first one.
+
+A missing include target or a file that is too large is shown as a warning in
+the card, not as a repair.
 
 ## FAQ
 
@@ -449,5 +516,7 @@ MIT, see [LICENSE](LICENSE).
 ## Privacy and data
 
 The card can validate pasted YAML and, with the integration, request allowed server-side configuration checks. YAML may contain credentials and private entity identifiers. Do not paste secrets into public issues; share a small synthetic example. A syntax result does not prove that every dependency or referenced entity is valid.
+
+The integration stores two small files under `.storage`: the counts and time of the last scan, and the names of the files already announced in a notification. Notifications contain config-relative file names and line numbers only; they go to Home Assistant notifications and only to the notify services an administrator chose. Removing the integration deletes both files.
 
 See [SECURITY.md](SECURITY.md) for safe vulnerability reporting and [NOTICE](NOTICE) for licensing notices.

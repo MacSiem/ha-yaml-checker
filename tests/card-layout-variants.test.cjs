@@ -541,5 +541,12 @@ test('the version is the same in the banner, badge, manifest and const', () => {
   assert.match(source.split('\n')[0], new RegExp(`ha-yaml-checker v${version} `));
   assert.match(source, new RegExp(`<span class="version-badge">v${version}</span>`));
   assert.match(constants, new RegExp(`^VERSION = "${version}"$`, 'm'));
-  assert.equal(manifest.version, '5.4.2');
+  assert.equal(manifest.version, '5.4.3');
+  // 5.4.3: the inner banner, the cache-bust URL in the README and the changelog follow too.
+  assert.match(source, new RegExp(`^ \\* HA YAML Checker v${version}$`, 'm'));
+  const readme = readFileSync(resolve(ROOT, 'README.md'), 'utf8');
+  assert.equal(readme.split(`/ha_yaml_checker/ha-yaml-checker.js?v=${manifest.version}\``).length, 3);
+  assert.match(readme, new RegExp(`Current version: \\*\\*${version}\\*\\*`));
+  assert.match(readFileSync(resolve(ROOT, 'CHANGELOG.md'), 'utf8'), new RegExp(`^## ${version} `, 'm'));
+  assert.match(readFileSync(resolve(ROOT, 'custom_components/ha_yaml_checker/frontend.py'), 'utf8'), /return f"\{CARD_URL\}\?v=\{VERSION\}&h=\{revision\}"/);
 });
