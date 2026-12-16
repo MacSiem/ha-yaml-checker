@@ -19,6 +19,8 @@ const text = node => node?.textContent.replace(/\s+/g, ' ').trim();
 const turn = () => new Promise(done => setImmediate(done));
 const flush = async () => { for (let index = 0; index < 4; index++) await turn(); };
 
+const PINNED_NOW = Date.parse('2026-12-07T12:00:00.000Z');
+
 function shell(t) {
   const errors = [];
   const virtualConsole = new VirtualConsole();
@@ -29,6 +31,9 @@ function shell(t) {
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   window.addEventListener('error', event => errors.push(String(event.message)));
   installDialogHarness(window);
+  // The fixtures' scans happened on 2026-12-07; the clock is pinned to that
+  // day so "checked 03:17" does not gain a date as the calendar moves on.
+  window.Date.now = () => PINNED_NOW;
   window.eval(source);
   t.after(() => window.close());
   const mount = (hass, config) => {

@@ -52,6 +52,8 @@ function shell({ foreign = null, beforeLoad } = {}) {
     window.document.head.append(script);
   }
   beforeLoad?.(window);
+  // The fixtures' scans happened on 2026-12-07; pin the clock to that day.
+  window.Date.now = () => Date.parse('2026-12-07T12:00:00.000Z');
   window.eval(read(SOURCES[0]));
   const calls = [];
   // Home Assistant keeps one connection object across state pushes.
