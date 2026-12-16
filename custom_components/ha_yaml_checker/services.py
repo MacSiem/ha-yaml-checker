@@ -9,7 +9,6 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
-from homeassistant.helpers.service import async_register_admin_service
 
 from .const import ATTR_MAX_ISSUES, DEFAULT_MAX_ISSUES, DOMAIN, MAX_MAX_ISSUES, SERVICE_SCAN, SERVICE_TEST_NOTIFICATION
 from .coordinator import summarize
@@ -18,6 +17,23 @@ from .notifications import async_send_test
 SCAN_SCHEMA = vol.Schema({
     vol.Optional(ATTR_MAX_ISSUES, default=DEFAULT_MAX_ISSUES): vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_MAX_ISSUES)),
 })
+
+
+async def _admin_or_none(hass: HomeAssistant, call: ServiceCall):
+    """Return the calling administrator, or None for automations and scripts.
+
+    Home Assistant 2025.2 (the minimum version) has no ``supports_response`` in
+    ``async_register_admin_service``, so actions that return a response check
+    the user here, the same way that helper does.
+    """
+    if not call.context.user_id:
+        return None
+    user = await hass.auth.async_get_user(call.context.user_id)
+    if user is None:
+        raise UnknownUser(context=call.context)
+    if not user.is_admin:
+        raise Unauthorized(context=call.context)
+    return user
 
 
 def _loaded_entry(hass: HomeAssistant):
@@ -31,13 +47,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def async_scan(call: ServiceCall) -> ServiceResponse:
         # Automations and scripts run without a user; people must be administrators.
-        user = None
-        if call.context.user_id:
-            user = await hass.auth.async_get_user(call.context.user_id)
-            if user is None:
-                raise UnknownUser(context=call.context)
-            if not user.is_admin:
-                raise Unauthorized(context=call.context)
+        user = await _admin_or_none(hass, call)
         entry = _loaded_entry(hass)
         if entry is None:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_loaded")
@@ -59,12 +69,13 @@ def async_setup_services(hass: HomeAssistant) -> None:
                                  supports_response=SupportsResponse.OPTIONAL)
 
     async def async_test_notification(call: ServiceCall) -> ServiceResponse:
-        # Administrators only (checked by Home Assistant before this runs).
+        # Automations and scripts run without a user; people must be administrators.
+        await _admin_or_none(hass, call)
         entry = _loaded_entry(hass)
         if entry is None:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_loaded")
         result = await async_send_test(hass, entry.runtime_data.notifier.config)
         return result if call.return_response else None
 
-    async_register_admin_service(hass, DOMAIN, SERVICE_TEST_NOTIFICATION, async_test_notification,
-                                 supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, SERVICE_TEST_NOTIFICATION, async_test_notification,
+                                 schema=vol.Schema({}), supports_response=SupportsResponse.OPTIONAL)

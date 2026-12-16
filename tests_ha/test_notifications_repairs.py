@@ -173,14 +173,27 @@ async def test_missing_and_failing_notify_services_are_skipped(hass, scanner, ca
 
 
 async def test_test_notification_action_is_admin_only(hass, scanner, hass_admin_user, hass_read_only_user):
+    import voluptuous as vol
     from homeassistant.core import Context
-    from homeassistant.exceptions import Unauthorized
+    from homeassistant.exceptions import Unauthorized, UnknownUser
 
     phone = async_mock_service(hass, "notify", "mobile_app_phone")
     await _setup(hass, scanner, {yaml_notifications.CONF_NOTIFY_SERVICES: ["mobile_app_phone"]})
+    sent_before = len(phone)
     with pytest.raises(Unauthorized):
         await hass.services.async_call(DOMAIN, "send_test_notification", {}, blocking=True,
                                        context=Context(user_id=hass_read_only_user.id))
+    with pytest.raises(UnknownUser):
+        await hass.services.async_call(DOMAIN, "send_test_notification", {}, blocking=True,
+                                       context=Context(user_id="no-such-user"))
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(DOMAIN, "send_test_notification", {"extra": 1}, blocking=True,
+                                       context=Context(user_id=hass_admin_user.id))
+    assert len(phone) == sent_before, "refused calls send nothing"
+    # Automations and scripts run without a user.
+    automation = await hass.services.async_call(DOMAIN, "send_test_notification", {}, blocking=True,
+                                                return_response=True)
+    assert automation == {"delivered": ["persistent_notification", "notify.mobile_app_phone"], "skipped": []}
     response = await hass.services.async_call(DOMAIN, "send_test_notification", {}, blocking=True,
                                               context=Context(user_id=hass_admin_user.id), return_response=True)
     assert response == {"delivered": ["persistent_notification", "notify.mobile_app_phone"], "skipped": []}
