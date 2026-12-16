@@ -74,22 +74,46 @@ function shell({ foreign = null, beforeLoad } = {}) {
   return { dom, window, mount, hassFor, calls };
 }
 
-const NOTICE_TEXT = /migrat|HACS installed only|HACS zainstalował tylko|Switch the YAML Checker resource|Przełącz zasób|also loads from|ładuje się też z|README/i;
+const OLD_NOTICES = /HACS installed only|HACS zainstalował tylko|Switch the YAML Checker resource|Przełącz zasób|\/config\/repairs/i;
+const COPY_KEY = 'ha-yaml-checker-card-copy-notice-v2-dismissed';
+const OUTSIDE = ['/hacsfiles/ha-yaml-checker/ha-yaml-checker.js?hacstag=1',
+  '/local/community/ha-yaml-checker/ha-yaml-checker.js', '/local/my-cards/ha-yaml-checker.js'];
+const OWN = '/ha_yaml_checker/ha-yaml-checker.js?v=5.4.3&h=abc';
 
-test('the card shows no installation notice in any state, language or role', () => {
-  const copies = [null, '/hacsfiles/ha-yaml-checker/ha-yaml-checker.js?hacstag=1',
-    '/local/community/ha-yaml-checker/ha-yaml-checker.js', '/local/my-cards/ha-yaml-checker.js'];
-  for (const language of ['en', 'pl']) for (const foreign of copies) {
+// 5.4.3 (A3, owner check of 07.12): the notice is back, but only where it is
+// true and useful: an administrator, the integration installed, and this card
+// loaded from a copy outside the integration. README link, × in the corner.
+test('the card copy notice shows only to an administrator with the integration and a copy loaded from outside it', () => {
+  for (const language of ['en', 'pl']) for (const foreign of [null, OWN, ...OUTSIDE]) {
     const { dom, window, mount, hassFor, calls } = shell({ foreign });
     try {
       for (const components of [CARD_ONLY, WITH_INTEGRATION, undefined]) {
         for (const user of [ADMIN, MEMBER, { ...ADMIN, is_active: false }]) {
-          const label = `${language} ${foreign} ${components ? components.join('+') : 'unknown'} admin=${user.is_admin}`;
+          const label = `${language} ${foreign} ${components ? components.join('+') : 'unknown'} admin=${user.is_admin} active=${user.is_active !== false}`;
+          const expected = user === ADMIN && (components || WITH_INTEGRATION) === WITH_INTEGRATION && OUTSIDE.includes(foreign);
           for (const config of [{}, { variant: 'compact' }, { variant: 'tile' }, { variant: 'button' }]) {
             const root = mount(hassFor({ language, user, components }), config).shadowRoot;
-            assert.equal(root.querySelector('.migration-notice, .migration-dismiss, a.migration-link, [data-notice], [data-migration-notice]'), null, label);
-            assert.doesNotMatch(root.textContent, NOTICE_TEXT, label);
-            assert.doesNotMatch(root.innerHTML, /github\.com\/MacSiem\/ha-yaml-checker#|\/config\/repairs/, label);
+            const notice = root.querySelector('[data-yc-copy-notice]');
+            assert.equal(Boolean(notice), expected && !config.variant, label + ' ' + JSON.stringify(config));
+            assert.equal(root.querySelector('.migration-notice, [data-migration-notice]'), null, label);
+            assert.doesNotMatch(root.textContent, OLD_NOTICES, label);
+            if (!notice) continue;
+            const pl = language === 'pl';
+            assert.equal(text(notice).replace(/×$/, '').trim(), pl
+              ? 'Ta karta YAML Checker ładuje się z kopii spoza integracji (na przykład z pobrania HACS Dashboard). Integracja ma własną kopię karty. Zobacz „Która kopia karty się ładuje” w README, żeby zostawić jedną.'
+              : 'This YAML Checker card is loaded from a copy outside the integration (for example the HACS Dashboard download). The integration brings its own copy of the card. See “Which copy of the card loads” in the README to keep just one.');
+            const link = notice.querySelector('a.yc-copy-link');
+            assert.equal(link.getAttribute('href'), pl
+              ? 'https://github.com/MacSiem/ha-yaml-checker#kt%C3%B3ra-kopia-karty-si%C4%99-%C5%82aduje'
+              : 'https://github.com/MacSiem/ha-yaml-checker#which-copy-of-the-card-loads');
+            assert.equal(link.getAttribute('target'), '_blank');
+            assert.match(link.getAttribute('rel'), /noopener/);
+            const close = notice.querySelector('button.yc-copy-dismiss');
+            assert.equal(close.textContent, '×');
+            assert.equal(close.getAttribute('aria-label'), pl ? 'Zamknij informację o kopii karty' : 'Close the card copy notice');
+            // The × sits in the top corner, clear of the text.
+            assert.match(close.getAttribute('style'), /position:absolute;top:2px;inset-inline-end:2px;min-width:44px;min-height:44px/);
+            assert.match(notice.getAttribute('style'), /position:relative;.*padding-inline-end:52px/);
           }
         }
       }
@@ -103,10 +127,31 @@ test('the card shows no installation notice in any state, language or role', () 
   }
 });
 
+test('closing the card copy notice is remembered in this browser under a versioned key', () => {
+  const { dom, window, mount, hassFor } = shell({ foreign: OUTSIDE[0], beforeLoad: win => {
+    // A notice closed in 5.4.1 does not hide this one.
+    win.localStorage.setItem('ha-yaml-checker-migration-notice-v1-dismissed', '1');
+    win.localStorage.setItem('ha-yaml-checker-card-only-notice-v1-dismissed', '1');
+  } });
+  try {
+    const card = mount(hassFor());
+    const close = card.shadowRoot.querySelector('[data-yc-copy-notice] .yc-copy-dismiss');
+    assert.ok(close);
+    close.click();
+    assert.equal(card.shadowRoot.querySelector('[data-yc-copy-notice]'), null);
+    assert.equal(window.localStorage.getItem(COPY_KEY), '1');
+    // A later render, and another card in the same browser, stay without it.
+    card.hass = hassFor({ language: 'pl' });
+    assert.equal(card.shadowRoot.querySelector('[data-yc-copy-notice]'), null);
+    assert.equal(mount(hassFor()).shadowRoot.querySelector('[data-yc-copy-notice]'), null);
+  } finally { dom.window.close(); }
+});
+
 for (const source of SOURCES) {
-  test(`${source}: no migration notice code is left`, () => {
+  test(`${source}: only the 5.4.3 card copy notice is left`, () => {
     const code = read(source);
     assert.doesNotMatch(code, /ycMigrationNotice|ycForeignCardCopy|migration-notice-v1-dismissed|card-only-notice-v1-dismissed|#migrating-from-the-dashboard|#migracja-z-instalacji-dashboard/);
+    assert.equal(code.split("const YC_COPY_NOTICE_KEY = 'ha-yaml-checker-card-copy-notice-v2-dismissed';").length, 2);
   });
 }
 
@@ -242,3 +287,80 @@ test('the card preferences use the same browser keys with and without the integr
 test('standalone and integration frontend copies are identical', () => {
   assert.deepEqual(readFileSync(path.join(ROOT, SOURCES[0])), readFileSync(path.join(ROOT, SOURCES[1])));
 });
+
+// 5.4.3 (A3, owner check of 07.12 on 5.4.0): at 390 px "Szablon" / "Template"
+// sat alone on the second row of tabs. jsdom has no layout engine and no
+// container queries, so the cascade is evaluated here from the card's own
+// stylesheet for the widths a 390 px phone gives the card.
+function containerBlocks(css) {
+  const blocks = [];
+  const pattern = /@container ha-tools-card \(([^)]*)\) \{/g;
+  let match;
+  while ((match = pattern.exec(css))) {
+    let depth = 1, index = pattern.lastIndex;
+    while (depth && index < css.length) { if (css[index] === '{') depth++; else if (css[index] === '}') depth--; index++; }
+    const condition = match[1].replace(/\s+/g, ' ').trim();
+    const range = /^(\d+)px <= width < (\d+)px$/.exec(condition) || /^width < (\d+)px$/.exec(condition);
+    const [min, max] = range.length === 3 ? [Number(range[1]), Number(range[2])] : [0, Number(range[1])];
+    blocks.push({ min, max, body: css.slice(pattern.lastIndex, index - 1), at: match.index });
+  }
+  return blocks;
+}
+function rowsFor(count, block) {
+  const twoColumns = /:nth-child\(4\):last-child\)[^{]*:nth-child\(2\):last-child\)[^{]*\{ grid-template-columns:repeat\(2,/.test(block.body);
+  const columns = count === 1 ? 1 : (twoColumns && (count === 4 || count === 2)) ? 2 : Number(/display:grid !important; grid-template-columns:repeat\((\d+),/.exec(block.body)[1]);
+  const rows = [];
+  for (let left = count; left > 0; left -= columns) rows.push(Math.min(columns, left));
+  return rows;
+}
+
+for (const language of ['en', 'pl']) {
+  test(`${language}: at 390 px the five tabs sit in two even rows, Template never alone`, () => {
+    const { dom, mount, hassFor } = shell();
+    try {
+      const card = mount(hassFor({ language, data: entities() }));
+      const tabs = [...card.shadowRoot.querySelectorAll('#tabs > .tab-btn')];
+      assert.deepEqual(tabs.map(tab => text(tab)), language === 'pl'
+        ? ['✅ Konfiguracja', '🔗 Encje', '📁 Pliki', '📝 Wklej', '🧪 Szablon']
+        : ['✅ Config', '🔗 Entities', '📁 Files', '📝 Paste', '🧪 Template']);
+      const css = [...card.shadowRoot.querySelectorAll('style')].map(style => style.textContent).join('\n');
+      const blocks = containerBlocks(css);
+      const observed = css.lastIndexOf(':host([data-responsive-tabs-observed]) .tabs:not([hidden]) { display:flex !important; }');
+      assert.ok(observed > 0);
+      // A 390 px phone: dashboard column (390 - 2 x 8), sidebar panel, Sections column with padding.
+      for (const width of [374, 390, 358]) {
+        const matching = blocks.filter(block => width >= block.min && width < block.max && /\.tabs/.test(block.body));
+        assert.equal(matching.length, 1, `${width}px: one tab layout applies`);
+        const [block] = matching;
+        assert.ok(block.at > observed, 'the even rows come after the observed-host flex rule, so they win');
+        assert.match(block.body, /:host\(\[data-responsive-tabs-observed\]\) \.tabs:not\(\[hidden\]\) \{ display:grid !important/);
+        assert.deepEqual(rowsFor(tabs.length, block), [3, 2], `${width}px`);
+        for (let count = 2; count <= 5; count++) {
+          const rows = rowsFor(count, block);
+          assert.ok(rows.every(size => size >= 2), `${width}px, ${count} tabs: no tab alone on a row (${rows})`);
+          assert.ok(Math.max(...rows) - Math.min(...rows) <= 1, `${width}px, ${count} tabs: balanced rows (${rows})`);
+        }
+        // Each tab may wrap its label inside its cell instead of pushing a neighbour down.
+        assert.match(block.body, /\.tabs > \.tab-btn \{ min-width:0 !important;/);
+      }
+      // Below 280 px the tab picker replaces the tabs.
+      assert.ok(blocks.some(block => block.min === 0 && block.max === 280 && /\.tabs \{ display:none !important; \}/.test(block.body)));
+    } finally { dom.window.close(); }
+  });
+
+  // 5.4.3 (A3): the full card states time, scope and result of the last scan,
+  // with warnings and partial coverage, after a browser reload (entity states only).
+  test(`${language}: after a reload the full card shows when, how much and what the last scan found`, () => {
+    const pl = language === 'pl';
+    const { dom, mount, hassFor, calls } = shell();
+    try {
+      const card = mount(hassFor({ language, data: entities({ errors: '1', warnings: '2', files: '52', notCovered: 2, problem: 'on', checked: '2026-12-07T05:40:00.000Z' }) }));
+      const line = card.shadowRoot.querySelector('[data-yc-last-scan]');
+      assert.equal(text(line), pl
+        ? 'Ostatni skan plików: 1 błąd · 2 ostrzeżenia · 52 z 54 plików · sprawdzono 06:40'
+        : 'Last file scan: 1 error · 2 warnings · 52 of 54 files · checked 06:40');
+      assert.equal(line.dataset.state, 'error');
+      assert.equal(calls.length, 0);
+    } finally { dom.window.close(); }
+  });
+}

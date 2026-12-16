@@ -2182,6 +2182,57 @@ function ycLastScanLine(hass, language) {
   return `<div class="yc-last-scan" data-yc-last-scan data-state="${state}" role="status" style="margin:0 0 12px;font-size:13px;line-height:1.5;color:var(--secondary-text-color,#64748b);overflow-wrap:anywhere"><strong style="font-weight:600;color:var(--primary-text-color,inherit)">${label}:</strong> <span data-yc-last-scan-text>${_esc(text)}</span></div>`;
 }
 
+// ===== Card copy notice (5.4.3) =====
+// Shown only to an administrator with the integration installed, and only
+// while this card is loaded from a copy outside the integration (the HACS
+// Dashboard download under /hacsfiles or /local/community, or a manual
+// /local copy). The integration serves its own copy at
+// /ha_yaml_checker/ha-yaml-checker.js. Loaded scripts and the browser's
+// resource timing entries are read; no request is made. Closing it is kept
+// in this browser under a key versioned with the notice, so a closed 5.4.1
+// notice does not hide this one.
+const YC_CARD_FILE = 'ha-yaml-checker.js';
+const YC_OWN_CARD_PATH = `/${YC_DOMAIN}/${YC_CARD_FILE}`;
+const YC_COPY_NOTICE_KEY = 'ha-yaml-checker-card-copy-notice-v2-dismissed';
+const YC_README_COPY = {
+  en: 'https://github.com/MacSiem/ha-yaml-checker#which-copy-of-the-card-loads',
+  pl: 'https://github.com/MacSiem/ha-yaml-checker#kt%C3%B3ra-kopia-karty-si%C4%99-%C5%82aduje',
+};
+function ycOutsideCopy(doc) {
+  const urls = [];
+  try { for (const script of doc.querySelectorAll('script[src]')) urls.push(script.src); } catch (_) {}
+  try { for (const entry of doc.defaultView.performance.getEntriesByType('resource')) urls.push(entry.name); } catch (_) {}
+  return urls.some(url => {
+    let path = '';
+    try { path = decodeURIComponent(new URL(url, doc.baseURI).pathname); } catch (_) { return false; }
+    return path.split('/').pop() === YC_CARD_FILE && path !== YC_OWN_CARD_PATH;
+  });
+}
+function ycCopyNoticeDismissed() {
+  try { return localStorage.getItem(YC_COPY_NOTICE_KEY) === '1'; } catch (_) { return false; }
+}
+function ycCopyNotice(card) {
+  const hass = card._hass;
+  if (hass?.user?.is_admin !== true || hass.user.is_active === false || card._copyNoticeClosed || ycCopyNoticeDismissed()) return '';
+  if (!(hass.config?.components || []).includes(YC_DOMAIN)) return '';
+  if (!ycOutsideCopy(card.ownerDocument || document)) return '';
+  const pl = card._lang === 'pl';
+  // A link inside running text: inline, exempt from the 44 px control size.
+  const link = `<a class="yc-copy-link" href="${pl ? YC_README_COPY.pl : YC_README_COPY.en}" target="_blank" rel="noopener noreferrer" style="display:inline;min-height:0 !important;min-width:0 !important;color:var(--primary-color,#03a9f4)">${pl ? 'Która kopia karty się ładuje' : 'Which copy of the card loads'}</a>`;
+  const text = pl
+    ? `Ta karta YAML Checker ładuje się z kopii spoza integracji (na przykład z pobrania HACS Dashboard). Integracja ma własną kopię karty. Zobacz „${link}” w README, żeby zostawić jedną.`
+    : `This YAML Checker card is loaded from a copy outside the integration (for example the HACS Dashboard download). The integration brings its own copy of the card. See “${link}” in the README to keep just one.`;
+  // The close button sits in the top corner; the text keeps clear of it.
+  return `<div class="yc-copy-notice" data-yc-copy-notice role="status" style="position:relative;padding:12px 16px;padding-inline-end:52px;margin:8px;border-radius:8px;background:var(--secondary-background-color,#eee);color:var(--primary-text-color,#222);font-size:13px;line-height:1.5;overflow-wrap:anywhere">${text}<button type="button" class="yc-copy-dismiss" aria-label="${pl ? 'Zamknij informację o kopii karty' : 'Close the card copy notice'}" style="position:absolute;top:2px;inset-inline-end:2px;min-width:44px;min-height:44px;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;font:inherit;font-size:20px;line-height:1;cursor:pointer">×</button></div>`;
+}
+function ycBindCopyNotice(card) {
+  card.shadowRoot.querySelector('.yc-copy-dismiss')?.addEventListener('click', () => {
+    card._copyNoticeClosed = true;
+    try { localStorage.setItem(YC_COPY_NOTICE_KEY, '1'); } catch (_) {}
+    card.shadowRoot.querySelector('[data-yc-copy-notice]')?.remove();
+  });
+}
+
 // HA_PANEL_TOOLBAR_START
 // HA Tools panel toolbar 1.0.0: self-contained, no dependencies; copy as is.
 // A sidebar panel registered with panel_custom (embed_iframe: false) receives
@@ -3832,7 +3883,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           <button type="button" id="btn-export-report" ${this._legacyCompactView() ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:break-word">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
           <button type="button" id="btn-guide" class="btn btn-secondary" ${this._legacyCompactView() || !this._guideVisible() ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>
-        ${ycLastScanLine(this._hass, this._lang)}
+        ${ycCopyNotice(this)}${ycLastScanLine(this._hass, this._lang)}
         <div class="tabs ${this._legacyCompactView() ? 'compact-hidden' : ''}" id="tabs" role="tablist">
           ${['config-check','entity-validator','file-scanner','paste-validate','template-tester'].filter(t => this._visibleTabs().includes(t)).map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{
@@ -4346,6 +4397,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     this.shadowRoot.querySelectorAll('.tab-btn').forEach(btn => {
       btn.addEventListener('click', () => this._updateTab(btn.dataset.tab));
     });
+    ycBindCopyNotice(this);
     this._attachEventListeners();
   }
 
