@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,21 @@ from homeassistant.util import dt as dt_util
 from .const import DEFAULT_MAX_ISSUES, DOMAIN, EVENT_SCAN_COMPLETED
 from .syntax import is_warning, not_covered, scan_files
 
+_LOGGER = logging.getLogger(__name__)
 SIGNAL_UPDATE = f"{DOMAIN}_scan_updated"
 ISSUE_ID = "yaml_syntax_error"
+# 5.4.3: repairs only where the person must act on a file.
+ISSUE_CONFIG_UNREADABLE = "config_unreadable"
+ISSUE_INCLUDE_PROBLEM = "include_problem"
+ISSUE_IDS = (ISSUE_ID, ISSUE_CONFIG_UNREADABLE, ISSUE_INCLUDE_PROBLEM)
+# Includes Home Assistant itself refuses: a file that includes itself again,
+# and a path outside the configuration folder or through a symbolic link.
+_INCLUDE_ACTION_REASONS = ("include_loop", "outside_config")
+ROOT_FILE = "configuration.yaml"
+LAST_SCAN_STORE_KEY = f"{DOMAIN}.last_scan"
+LAST_SCAN_STORE_VERSION = 1
+_LAST_SCAN_FIELDS = ("errors", "warnings", "files_scanned", "include_references", "files_not_covered",
+                     "outside_include_graph")
 
 # Fixed, content-free explanations. Parser exception text is never kept.
 _REASON_MESSAGES = {
@@ -95,9 +109,59 @@ def summarize(result: dict[str, Any] | None, max_issues: int = DEFAULT_MAX_ISSUE
     }
 
 
+def _location(item: dict[str, Any]) -> str:
+    file = item.get("file") if isinstance(item.get("file"), str) else "?"
+    line = item.get("line")
+    return f"{file}:{line}" if isinstance(line, int) and not isinstance(line, bool) else file
+
+
+@callback
+def async_update_repairs(hass: HomeAssistant, result: dict[str, Any] | None, failures: bool, incomplete: bool) -> None:
+    """Create or remove the repairs for one finished scan."""
+    if failures:
+        ir.async_create_issue(hass, DOMAIN, ISSUE_ID, is_fixable=False,
+            severity=ir.IssueSeverity.WARNING, translation_key="yaml_syntax_error")
+    elif not incomplete:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
+    rows = [row for row in (result or {}).get("files", []) if isinstance(row, dict)]
+    root = next((row for row in rows if row.get("file") == ROOT_FILE), None)
+    # configuration.yaml itself (or the configuration folder) could not be read:
+    # nothing could be checked until the person fixes the file.
+    unreadable = (root is None and any(row.get("file") == "." for row in rows)) or (
+        root is not None and root.get("status") == "skipped")
+    if unreadable:
+        ir.async_create_issue(hass, DOMAIN, ISSUE_CONFIG_UNREADABLE, is_fixable=False,
+            severity=ir.IssueSeverity.ERROR, translation_key=ISSUE_CONFIG_UNREADABLE)
+    elif root is not None:
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_CONFIG_UNREADABLE)
+    refused = [item for item in _problems(result) if item.get("reason") in _INCLUDE_ACTION_REASONS]
+    if refused:
+        ir.async_create_issue(hass, DOMAIN, ISSUE_INCLUDE_PROBLEM, is_fixable=False,
+            severity=ir.IssueSeverity.WARNING, translation_key=ISSUE_INCLUDE_PROBLEM,
+            translation_placeholders={"count": str(len(refused)), "location": _location(refused[0])})
+    elif root is not None and root.get("status") == "pass":
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_INCLUDE_PROBLEM)
+
+
+def _clean_last_scan(data: Any) -> dict[str, Any] | None:
+    """Stored summary of the last scan: counts and the time only, never file names."""
+    if not isinstance(data, dict) or data.get("version") != LAST_SCAN_STORE_VERSION:
+        return None
+    checked = dt_util.parse_datetime(data["last_checked"]) if isinstance(data.get("last_checked"), str) else None
+    if checked is None:
+        return None
+    clean = {"last_checked": checked, "problem": data.get("problem") if data.get("problem") in (True, False) else None}
+    for field in _LAST_SCAN_FIELDS:
+        clean[field] = _count(data.get(field))
+    return clean
+
+
 class ScanCoordinator:
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, store=None, on_result=None) -> None:
         self.hass = hass
+        self._store = store
+        # Called with each finished scan result (5.4.3: notifications).
+        self._on_result = on_result
         self.active = True
         self.last_checked: datetime | None = None
         self.problem: bool | None = None
@@ -126,17 +190,49 @@ class ScanCoordinator:
             self.include_references = include_references(result)
             cover = coverage(result)
             self.files_not_covered, self.outside_include_graph = cover["files_not_covered"], cover["outside_include_graph"]
-            if failures:
-                ir.async_create_issue(self.hass, DOMAIN, ISSUE_ID, is_fixable=False,
-                    severity=ir.IssueSeverity.WARNING, translation_key="yaml_syntax_error")
-            elif not incomplete:
-                ir.async_delete_issue(self.hass, DOMAIN, ISSUE_ID)
+            async_update_repairs(self.hass, result, bool(failures), incomplete)
             async_dispatcher_send(self.hass, SIGNAL_UPDATE)
             self.hass.bus.async_fire(EVENT_SCAN_COMPLETED, {
                 "files_scanned": self.files_scanned, "errors": self.errors, "warnings": self.warnings,
                 "files_not_covered": self.files_not_covered,
             })
+            await self._async_save_last_scan()
+            if self._on_result is not None:
+                # A notification must never break or delay the scan's own answer.
+                self.hass.async_create_task(self._async_report(result), f"{DOMAIN}_scan_notification")
             return result
+
+    async def _async_report(self, result: dict[str, Any]) -> None:
+        try:
+            await self._on_result(result)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("YAML Checker could not send the scan notification")
+
+    async def async_restore(self) -> None:
+        """Show the last scan from before a restart until the start-up scan finishes."""
+        if self._store is None or self.last_checked is not None:
+            return
+        try:
+            data = _clean_last_scan(await self._store.async_load())
+        except Exception:  # noqa: BLE001 - an unreadable summary only means "not checked yet"
+            _LOGGER.warning("YAML Checker: stored last scan unreadable; ignored")
+            data = None
+        if data is None or self.last_checked is not None:
+            return
+        self.last_checked, self.problem = data["last_checked"], data["problem"]
+        self.errors, self.warnings, self.files_scanned = data["errors"], data["warnings"], data["files_scanned"]
+        self.include_references = data["include_references"]
+        self.files_not_covered, self.outside_include_graph = data["files_not_covered"], data["outside_include_graph"]
+
+    async def _async_save_last_scan(self) -> None:
+        if self._store is None:
+            return
+        data = {"version": LAST_SCAN_STORE_VERSION, "last_checked": self.last_checked.isoformat(), "problem": self.problem}
+        data.update({field: getattr(self, field) for field in _LAST_SCAN_FIELDS})
+        try:
+            await self._store.async_save(data)
+        except Exception:  # noqa: BLE001 - the scan result stays valid in memory
+            _LOGGER.warning("YAML Checker: last scan could not be stored", exc_info=True)
 
     @callback
     def stop(self) -> None:

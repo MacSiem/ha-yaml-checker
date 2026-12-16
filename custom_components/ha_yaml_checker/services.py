@@ -9,9 +9,11 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
 from homeassistant.exceptions import ServiceValidationError, Unauthorized, UnknownUser
+from homeassistant.helpers.service import async_register_admin_service
 
-from .const import ATTR_MAX_ISSUES, DEFAULT_MAX_ISSUES, DOMAIN, MAX_MAX_ISSUES, SERVICE_SCAN
+from .const import ATTR_MAX_ISSUES, DEFAULT_MAX_ISSUES, DOMAIN, MAX_MAX_ISSUES, SERVICE_SCAN, SERVICE_TEST_NOTIFICATION
 from .coordinator import summarize
+from .notifications import async_send_test
 
 SCAN_SCHEMA = vol.Schema({
     vol.Optional(ATTR_MAX_ISSUES, default=DEFAULT_MAX_ISSUES): vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_MAX_ISSUES)),
@@ -54,4 +56,15 @@ def async_setup_services(hass: HomeAssistant) -> None:
         return response
 
     hass.services.async_register(DOMAIN, SERVICE_SCAN, async_scan, schema=SCAN_SCHEMA,
+                                 supports_response=SupportsResponse.OPTIONAL)
+
+    async def async_test_notification(call: ServiceCall) -> ServiceResponse:
+        # Administrators only (checked by Home Assistant before this runs).
+        entry = _loaded_entry(hass)
+        if entry is None:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="not_loaded")
+        result = await async_send_test(hass, entry.runtime_data.notifier.config)
+        return result if call.return_response else None
+
+    async_register_admin_service(hass, DOMAIN, SERVICE_TEST_NOTIFICATION, async_test_notification,
                                  supports_response=SupportsResponse.OPTIONAL)

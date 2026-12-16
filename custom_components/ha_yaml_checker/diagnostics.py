@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import Counter
 
+from .notifications import notification_config
 from .const import (CONF_ALLOW_USER_PASTE_CHECK, CONF_DAILY_SCAN, CONF_SHOW_PANEL, DEFAULT_ALLOW_USER_PASTE_CHECK,
                     DEFAULT_DAILY_SCAN, DEFAULT_SHOW_PANEL, VERSION)
 
@@ -24,6 +25,12 @@ async def async_get_config_entry_diagnostics(hass, entry):
             "show_panel": bool(options.get(CONF_SHOW_PANEL, DEFAULT_SHOW_PANEL)),
             "allow_user_paste_check": bool(options.get(CONF_ALLOW_USER_PASTE_CHECK, DEFAULT_ALLOW_USER_PASTE_CHECK)),
             "daily_scan": bool(options.get(CONF_DAILY_SCAN, DEFAULT_DAILY_SCAN)),
+        },
+        # Settings and counts only: no service names and no file names.
+        "notifications": {
+            "enabled": notification_config(options)["enabled"],
+            "notify_services": len(notification_config(options)["notify_services"]),
+            "files_announced": len(runtime.notifier.notified) if runtime.notifier else 0,
         },
         "frontend": {"card_registration": runtime.card_registration, "panel_registered": runtime.panel_registered},
         "last_scan": {

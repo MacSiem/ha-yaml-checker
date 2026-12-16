@@ -14,11 +14,17 @@
         "data": {
           "show_panel": "Pokaż panel boczny",
           "allow_user_paste_check": "Pozwól użytkownikom bez uprawnień administratora sprawdzać wklejony YAML",
-          "daily_scan": "Skanuj pliki konfiguracji codziennie"
+          "daily_scan": "Skanuj pliki konfiguracji codziennie",
+          "notify_errors": "Powiadamiaj o nowych błędach składni YAML",
+          "notify_services": "Wysyłaj też do tych usług powiadomień (telefony)",
+          "send_test_notification": "Wyślij powiadomienie testowe po zapisaniu"
         },
         "data_description": {
           "allow_user_paste_check": "Sprawdzany jest tylko wklejony tekst. Skan plików i panel pozostają dostępne administratorom.",
-          "daily_scan": "Uruchamia skan plików tylko do odczytu raz dziennie o 03:17 czasu lokalnego. Domyślnie wyłączone."
+          "daily_scan": "Uruchamia skan plików tylko do odczytu raz dziennie o 03:17 czasu lokalnego. Domyślnie wyłączone.",
+          "notify_errors": "Gdy skan znajdzie błąd składni w pliku, który wcześniej go nie miał, jedno powiadomienie Home Assistant wymieni pliki i wiersze. Zniknie samo, gdy błędów już nie będzie. Domyślnie włączone.",
+          "notify_services": "Opcjonalne. Usługi, których już nie ma, są pomijane z ostrzeżeniem w logu.",
+          "send_test_notification": "Wysyła jedną wiadomość testową do powiadomień Home Assistant i do usług wybranych powyżej."
         }
       }
     }
@@ -51,8 +57,16 @@
   },
   "issues": {
     "yaml_syntax_error": {
-      "title": "Błąd składni YAML",
-      "description": "Skan plików wykrył błąd składni. Otwórz YAML Checker, sprawdź wynik, popraw plik i uruchom skan ponownie."
+      "title": "Błąd składni YAML w pliku konfiguracji",
+      "description": "Ostatni skan plików znalazł błąd składni YAML, na przykład brak spacji po dwukropku, złe wcięcie albo niezamknięty cudzysłów. Home Assistant może nie wczytać tego pliku przy następnym uruchomieniu albo przeładowaniu.\n\nCo zrobić: otwórz YAML Checker → **Pliki**, żeby zobaczyć plik i wiersz, popraw go, zapisz i uruchom skan ponownie (przycisk **Sprawdź** albo **Skanuj system** w karcie). Ta naprawa zniknie sama, gdy skan nie znajdzie błędów składni."
+    },
+    "config_unreadable": {
+      "title": "YAML Checker nie może odczytać configuration.yaml",
+      "description": "Skan plików zaczyna się od `configuration.yaml` w katalogu konfiguracji, ale nie udało się go odczytać: pliku nie ma, jest dowiązaniem symbolicznym albo nie jest zwykłym plikiem, jest za duży, nie jest tekstem UTF-8 albo zmienił się w trakcie odczytu. Dopóki nie da się go odczytać, nic więcej nie zostanie sprawdzone.\n\nCo zrobić: upewnij się, że `configuration.yaml` jest w katalogu konfiguracji jako zwykły plik tekstowy (UTF-8, nie dowiązanie) i Home Assistant może go odczytać, potem uruchom skan ponownie. Ta naprawa zniknie sama, gdy plik da się odczytać."
+    },
+    "include_problem": {
+      "title": "Nie można podążyć za !include",
+      "description": "Odwołania !include w konfiguracji ({count}) wskazują plik, który dołącza sam siebie (pętla), albo ścieżkę poza katalogiem konfiguracji lub przez dowiązanie symboliczne. Pierwsze jest w {location}. Home Assistant nie wczytuje takich odwołań, więc tej części konfiguracji brakuje.\n\nCo zrobić: otwórz plik w tym wierszu, wskaż plik wewnątrz katalogu konfiguracji (ścieżka względna, np. `packages/swiatla.yaml`, nie dowiązanie) i usuń pętlę, potem uruchom skan ponownie. Ta naprawa zniknie sama, gdy za każdym !include da się podążyć."
     }
   },
   "services": {
@@ -65,6 +79,10 @@
           "description": "Maksymalna liczba problemów wymienionych w odpowiedzi (0–50)."
         }
       }
+    },
+    "send_test_notification": {
+      "name": "Wyślij powiadomienie testowe",
+      "description": "Tylko administratorzy. Wysyła jedną wiadomość testową do powiadomień Home Assistant i do usług powiadomień wybranych w opcjach YAML Checker."
     }
   },
   "exceptions": {

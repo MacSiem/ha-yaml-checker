@@ -7,3 +7,4 @@ scan:
           min: 0
           max: 50
           mode: box
+send_test_notification: {}

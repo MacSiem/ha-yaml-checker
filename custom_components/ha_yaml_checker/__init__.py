@@ -11,10 +11,12 @@ from homeassistant.const import Platform
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.storage import Store
 import homeassistant.helpers.config_validation as cv
 
 from . import frontend, services, websocket_api
-from .coordinator import ScanCoordinator
+from .coordinator import ISSUE_IDS, LAST_SCAN_STORE_KEY, LAST_SCAN_STORE_VERSION, ScanCoordinator
+from .notifications import NOTIFICATION_ID, STORE_KEY, STORE_VERSION, ErrorNotifier
 from .const import CONF_DAILY_SCAN, CONF_SHOW_PANEL, DAILY_SCAN_TIME, DEFAULT_DAILY_SCAN, DEFAULT_SHOW_PANEL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -29,6 +31,7 @@ PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.BUTTON]
 @dataclass(slots=True)
 class RuntimeData:
     coordinator: ScanCoordinator | None = None
+    notifier: ErrorNotifier | None = None
     frontend_receipt: dict | None = None
 
     @property
@@ -57,12 +60,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) -> bool:
     runtime = RuntimeData()
     entry.runtime_data = runtime
-    runtime.coordinator = ScanCoordinator(hass)
+    show_panel = entry.options.get(CONF_SHOW_PANEL, DEFAULT_SHOW_PANEL)
+    runtime.notifier = ErrorNotifier(hass, Store(hass, STORE_VERSION, STORE_KEY), entry.options, panel=show_panel)
+    await runtime.notifier.async_load()
+    runtime.coordinator = ScanCoordinator(hass, Store(hass, LAST_SCAN_STORE_VERSION, LAST_SCAN_STORE_KEY),
+                                          runtime.notifier.async_evaluate)
+    await runtime.coordinator.async_restore()
     if not hass.data.get(DATA_WS):
         websocket_api.async_register(hass)
         hass.data[DATA_WS] = True
-    runtime.frontend_receipt = await frontend.async_register(
-        hass, entry.options.get(CONF_SHOW_PANEL, DEFAULT_SHOW_PANEL))
+    runtime.frontend_receipt = await frontend.async_register(hass, show_panel)
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
@@ -98,9 +105,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) -> None:
-    from .coordinator import ISSUE_ID
-    ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
+    from homeassistant.components import persistent_notification
+
+    for issue_id in ISSUE_IDS:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
     _delete_retired_issues(hass)
+    persistent_notification.async_dismiss(hass, NOTIFICATION_ID)
+    for key, version in ((STORE_KEY, STORE_VERSION), (LAST_SCAN_STORE_KEY, LAST_SCAN_STORE_VERSION)):
+        try:
+            await Store(hass, version, key).async_remove()
+        except Exception:  # noqa: BLE001 - removal must not fail on a storage error
+            _LOGGER.warning("YAML Checker could not remove %s", key, exc_info=True)
     await _async_hand_back_card(hass)
 
 

@@ -1,3 +1,10 @@
+## 5.4.3 (Unreleased)
+
+- New YAML syntax errors are announced without an automation. When a file scan (at start-up, from the card, the button, the action or the daily scan) finds a syntax error in a file that had none in the previous scan, one Home Assistant notification lists how many files have an error, the first files and lines and where to look (YAML Checker → Files). It disappears by itself when a scan finds no syntax errors. The same errors are not announced again, also after a restart. Turn it off in the integration options (**Notify me about new YAML syntax errors**, on by default).
+- Optionally the same message goes to notify services (for example your phone) chosen in the integration options. A service that no longer exists is skipped with a warning in the log, and one that fails does not stop the others. **Send a test notification** is in the options and as the administrator-only `ha_yaml_checker.send_test_notification` action.
+- Every repair now says what went wrong and what to do, in English and Polish. Two new repairs appear only when you have to fix a file: **YAML Checker cannot read configuration.yaml** and **An !include cannot be followed** (an include loop, or a path outside the configuration folder or through a symbolic link, with the file and line of the first one). Each disappears by itself after a scan finds the problem fixed.
+- After a restart the sensors show the last scan (time, files checked, errors and warnings) until the start-up scan finishes, instead of "unknown". Only these counts and the time are stored, never file names.
+
 ## 5.4.2 (2026-12-07)
 
 - Nothing to migrate. A Dashboard (card-only) install from HACS keeps working and keeps getting updates; adding the integration is optional and needs no further steps.

@@ -31,6 +31,9 @@
   "services": {
     "scan": {
       "service": "mdi:file-search-outline"
+    },
+    "send_test_notification": {
+      "service": "mdi:bell-ring"
     }
   }
 }
