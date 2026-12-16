@@ -114,6 +114,55 @@ async def test_new_errors_notify_once_and_disappear_when_fixed(hass, scanner):
     assert entry.runtime_data.notifier.notified == []
 
 
+THREE = (_fail("automations.yaml", 12), _fail("scripts.yaml", 4), _fail("scenes.yaml", 2))
+
+
+async def test_fewer_files_rewrite_the_notification_quietly(hass, scanner):
+    phone = async_mock_service(hass, "notify", "mobile_app_phone")
+    scanner.result = _result(*THREE)
+    entry = await _setup(hass, scanner, {yaml_notifications.CONF_NOTIFY_SERVICES: ["mobile_app_phone"]})
+    assert _shown(hass)["title"] == "YAML Checker: syntax error in 3 files" and len(phone) == 1
+    scanner.result = _result(_fail("automations.yaml", 12), _fail("scripts.yaml", 4))
+    await _scan(hass, entry)
+    shown = _shown(hass)
+    assert shown["title"] == "YAML Checker: syntax error in 2 files"
+    assert "scenes.yaml" not in shown["message"] and "scripts.yaml, line 4" in shown["message"]
+    assert len(phone) == 1, "fewer errors are not sent to phones"
+    # The same files again: the notification is not written again.
+    created = shown["created_at"]
+    await _scan(hass, entry)
+    assert _shown(hass)["created_at"] == created and len(phone) == 1
+
+
+async def test_a_reload_corrects_the_notification_shown_before(hass, scanner):
+    phone = async_mock_service(hass, "notify", "mobile_app_phone")
+    scanner.result = _result(*THREE)
+    entry = await _setup(hass, scanner, {yaml_notifications.CONF_NOTIFY_SERVICES: ["mobile_app_phone"]})
+    announced = dict(_shown(hass))
+    # The same files after a reload: nothing sent, the notification is unchanged.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _shown(hass) == announced and len(phone) == 1
+    # Corrected while the integration reloads: the new run corrects the old notification.
+    scanner.result = _result(_fail("automations.yaml", 12))
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _shown(hass)["title"] == "YAML Checker: syntax error in 1 file" and len(phone) == 1
+    # Nothing left after a reload: the notification is removed.
+    scanner.result = _result()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _shown(hass) is None and len(phone) == 1
+
+
+async def test_fewer_files_in_polish(hass, scanner):
+    hass.config.language = "pl"
+    entry = await _setup(hass, scanner)
+    scanner.result = _result(_fail("scripts.yaml", 4))
+    await _scan(hass, entry)
+    assert _shown(hass)["title"] == "YAML Checker: błąd składni w 1 pliku"
+
+
 async def test_restart_does_not_repeat_the_same_errors(hass, scanner, hass_storage):
     phone = async_mock_service(hass, "notify", "mobile_app_phone")
     entry = await _setup(hass, scanner, {yaml_notifications.CONF_NOTIFY_SERVICES: ["mobile_app_phone"]})

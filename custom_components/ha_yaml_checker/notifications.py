@@ -6,7 +6,10 @@ the previous scan. When a file has a new error it creates one Home Assistant
 notification (always the same id, so there is never more than one) with the
 count, the first files and lines and where to look. It disappears by itself
 when a scan finds no syntax errors. The files already announced are kept in a
-small Store, so a restart does not announce the same errors again.
+small Store, so a restart does not announce the same errors again. When some
+files are correct again and none is new, the notification still shown is
+rewritten quietly with the files that remain (also the one shown before a
+reload); phones get nothing.
 
 Optionally the same text goes to notify services an administrator chose in
 the integration options; a service that no longer exists is skipped with a
@@ -153,6 +156,31 @@ async def async_send_test(hass, config: dict[str, Any]) -> dict[str, list[str]]:
     return await async_deliver(hass, words["test_title"], words["test"], config["notify_services"], TEST_NOTIFICATION_ID)
 
 
+def shown_notification(hass, notification_id: str) -> dict | None:
+    """The notification as Home Assistant shows it now, or None (dismissed, or gone with a restart)."""
+    from homeassistant.components import persistent_notification  # noqa: PLC0415
+
+    try:
+        return persistent_notification._async_get_or_create_notifications(hass).get(notification_id)
+    except Exception:  # noqa: BLE001 - internal helper; without it nothing is rewritten
+        return None
+
+
+def rewrite_quietly(hass, notification_id: str, title: str, message: str) -> bool:
+    """Fewer problems are not news: update the shown notification, never phones.
+
+    A notification that is not shown (dismissed, or gone with a restart of
+    Home Assistant) is not shown again. The text is written only when it differs.
+    """
+    from homeassistant.components import persistent_notification  # noqa: PLC0415
+
+    shown = shown_notification(hass, notification_id)
+    if shown is None or (shown.get("title"), shown.get("message")) == (title, message):
+        return False
+    persistent_notification.async_create(hass, message, title=title, notification_id=notification_id)
+    return True
+
+
 def _clean_memory(data) -> list[str]:
     """Stored memory: {"version": 1, "notified": [config-relative file names]}."""
     if isinstance(data, dict) and data.get("version") == STORE_VERSION and isinstance(data.get("notified"), list):
@@ -210,7 +238,13 @@ class ErrorNotifier:
                 await self._remember([])
                 return False
             new = set(files) - set(self._notified)
+            fewer = not new and set(files) != set(self._notified)
             await self._remember(files)
+            if fewer:
+                # Some files are correct now and none is new. The files are
+                # kept in the Store, so this also corrects the notification
+                # shown before a reload of the integration.
+                rewrite_quietly(self.hass, NOTIFICATION_ID, *texts(failing, language(self.hass), panel=self.panel))
             if not new:
                 return False
             title, message = texts(failing, language(self.hass), panel=self.panel)
