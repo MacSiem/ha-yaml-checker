@@ -513,7 +513,7 @@ function createYamlReports({now = () => Date.now(), monotonic = () => performanc
 }
 // END HA YAML REPORTS V1
 
-// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.3 SHA256 23dc9e1be8262e1f655f74cdb2d1e1de19738d269f8810832cf1f5a31af2a9a5
+// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.3 SHA256 45e4c96468c05c4225e7baae58ec27b3c5b5a34ce98ee563c569f4849acfed14
 // HA_CARD_LAYOUT_START
 // HA Tools card layout DB1 1.0.3 (ha-tools-shared shared/ha-tools-card-layout.js):
 // variants, sections grid, appearance, tap/hold/double actions, small-card
@@ -1105,7 +1105,7 @@ background:var(--hat-l-bg);border:var(--hat-l-border);border-radius:var(--hat-l-
     const line = showState && (s.value || s.secondary) ? `<span class="hat-l-line">${s.value ? `<span class="hat-l-value">${esc(s.value)}</span>` : ''}${s.secondary && variant !== 'compact' ? `<span class="hat-l-secondary">${esc(s.secondary)}</span>` : ''}</span>` : '';
     const main = `<div class="hat-l-main" role="button" tabindex="0" data-hat-open data-hat-name="${esc(dialogName)}" aria-label="${esc(spoken || name || icon)}">`
       + (showIcon ? `<span class="hat-l-icon" aria-hidden="true"><ha-icon icon="${esc(icon)}"></ha-icon></span>` : '')
-      + `<span class="hat-l-text">${showName && name ? `<span class="hat-l-name">${esc(name)}</span>` : ''}${line}</span></div>`;
+      + `<span class="hat-l-text">${showName && name ? `<span class="hat-l-name" title="${esc(name)}">${esc(name)}</span>` : ''}${line}</span></div>`;
     const summaryRow = variant === 'compact' && showState && s.secondary ? `<div class="hat-l-summary">${esc(s.secondary)}</div>` : '';
     const buttons = actions.length ? `<div class="hat-l-actions">${actions.map(a => `<button type="button" data-hat-action="${esc(a.id)}" aria-label="${esc(a.label)}"${variant === 'button' ? ` title="${esc(a.label)}"` : ''}${a.disabled ? ' disabled' : ''}>${a.icon ? `<ha-icon icon="${esc(a.icon)}" aria-hidden="true"></ha-icon>` : ''}<span class="hat-l-action-label">${esc(a.label)}</span></button>`).join('')}</div>` : '';
     return `<div class="hat-l" data-variant="${variant}" data-appearance="${esc(APPEARANCES.includes(n.appearance) ? n.appearance : 'card')}" data-state="${s.state}"${style ? ` style="${esc(style)}"` : ''}>${main}${summaryRow}${buttons}</div>`;
@@ -1360,6 +1360,11 @@ function ycClock(hass, stamp, now = Date.now()) {
   if (Math.abs(now - date.getTime()) > 20 * 3600000) { options.day = 'numeric'; options.month = 'short'; }
   const zone = hass?.locale?.time_zone === 'local' ? null : hass?.config?.time_zone;
   const language = hass?.locale?.language || hass?.language || 'en';
+  // A 12-hour clock shows "9:05 AM", not "09:05 AM" (5.4.3).
+  try {
+    const cycle = new Intl.DateTimeFormat(language, { hour: 'numeric', ...(options.hourCycle ? { hourCycle: options.hourCycle } : {}) }).resolvedOptions().hourCycle;
+    if (cycle === 'h11' || cycle === 'h12') options.hour = 'numeric';
+  } catch (_) { /* keep two digits */ }
   for (const attempt of [{ ...options, ...(zone ? { timeZone: zone } : {}) }, options]) {
     try { return new Intl.DateTimeFormat(language, attempt).format(date); } catch (_) { /* next attempt */ }
   }
@@ -4026,7 +4031,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       ${r.problemStates?.length ? `
         <div class="issue-section">
           <h3>⚠️ ${this._t.unavailableTitle} (${r.problemStates.length})</h3>
-          ${r.problemStates.slice(0, 30).map(p => `<div class="issue-item warning"><span class="issue-icon">⚠️</span><div><strong>${this._esc(p.entity)}</strong> — ${this._esc(p.name)} <span class="badge ${p.state === 'unavailable' ? 'error' : 'warning'}">${this._esc(p.state)}</span></div></div>`).join('')}
+          ${r.problemStates.slice(0, 30).map(p => `<div class="issue-item warning"><span class="issue-icon">⚠️</span><div><strong>${this._esc(p.entity)}</strong> — ${this._esc(p.name)} <span class="badge ${p.state === 'unavailable' ? 'error' : 'warning'}">${this._esc(this._entityStateLabel(p.state))}</span></div></div>`).join('')}
           ${r.problemStates.length > 30 ? `<div style="padding:8px;color:var(--bento-text-secondary);font-size:12px;">${this._t.moreCount.replace('{count}', r.problemStates.length - 30)}</div>` : ''}
         </div>
       ` : ''}
@@ -4202,6 +4207,12 @@ ${_RESPONSIVE_CONTROL_CSS}
         pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Sprawdzanie konfiguracji (sprawdzenie HA obejmuje też pliki dołączane).' : 'Whether Home Assistant accepts the configuration: use the Config Check tab (HA\'s own check also covers included files).'];
     }
     return `<div class="note-box" style="margin-top:12px;" data-not-covered>💡 <strong>${heading}</strong><ul style="margin:6px 0 0;padding-inline-start:20px">${items.map(item => `<li>${this._esc(item)}</li>`).join('')}</ul></div>`;
+  }
+
+  // Entity state badge in Home Assistant's own words, not the raw state (5.4.3).
+  _entityStateLabel(state) {
+    const labels = {unavailable: ['Niedostępna', 'Unavailable'], unknown: ['Nieznany stan', 'Unknown state']};
+    return (labels[state] || labels.unknown)[this._lang === 'pl' ? 0 : 1];
   }
 
   _fileStatusLabel(status) {
@@ -4515,7 +4526,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       .btn-primary { background: #1d4ed8; color: #fff; }
       [hidden] { display:none !important; }
       .btn-secondary { background: transparent; color: var(--primary-text-color,#1e293b); border: 1px solid var(--divider-color,#64748b); }
-      .btn-primary:hover { opacity: 0.9; }
+      .btn-primary:hover:not(:disabled) { opacity: 0.9; }
       .btn-sm { padding: 5px 10px; font-size: 12px; background: rgba(0,0,0,0.05); color: var(--text); border-radius: 6px; border: none; cursor: pointer; }
       .btn-sm:hover { background: rgba(0,0,0,0.1); }
       .result-header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 10px; margin-bottom: 12px; }

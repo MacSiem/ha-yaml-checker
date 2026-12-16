@@ -9,6 +9,13 @@
 - Every repair now says what went wrong and what to do, in English and Polish. Two new repairs appear only when you have to fix a file: **YAML Checker cannot read configuration.yaml** and **An !include cannot be followed** (an include loop, or a path outside the configuration folder or through a symbolic link, with the file and line of the first one). Each disappears by itself after a scan finds the problem fixed.
 - After a restart the sensors show the last scan (time, files checked, errors and warnings) until the start-up scan finishes, instead of "unknown". Only these counts and the time are stored, never file names.
 
+**Fixed**
+
+- Entities with a problem state show "Unavailable" or "Unknown state" ("Niedostępna" / "Nieznany stan" in Polish) instead of the raw `unavailable` / `unknown`.
+- On a 12-hour clock the last scan time reads "checked 8:05 AM", not "08:05 AM".
+- A disabled Check button no longer brightens on hover.
+- A cut-off card name on the button and tile sizes shows in full on hover.
+
 ## 5.4.2 (2026-12-07)
 
 - Nothing to migrate. A Dashboard (card-only) install from HACS keeps working and keeps getting updates; adding the integration is optional and needs no further steps.

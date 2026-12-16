@@ -146,6 +146,10 @@ test('legacy full card renders byte for byte like 5.3.0 without variant', async 
     const rows = item.html.match(/\n\/\* 5\.4\.1 tab rows \*\/[\s\S]*?\/\* end 5\.4\.1 tab rows \*\//g) || [];
     assert.equal(rows.length, 1, `${name}: one tab-rows block`);
     item.html = item.html.replace(rows[0], '');
+    // 5.4.3 (named exception): a disabled primary button no longer brightens on hover.
+    const hover = '.btn-primary:hover:not(:disabled) { opacity: 0.9; }';
+    assert.equal(item.html.split(hover).length, 2, `${name}: one disabled-hover rule`);
+    item.html = item.html.replace(hover, '.btn-primary:hover { opacity: 0.9; }');
     const badge = `<span class="version-badge">v${version}</span>`;
     assert.equal(item.html.split(badge).length, 2, `${name}: one version badge`);
     assert.equal(item.html.replace(badge, '<span class="version-badge">v5.3.0</span>'), golden.style + golden.cases[name].body, name);
