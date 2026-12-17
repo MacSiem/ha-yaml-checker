@@ -9,6 +9,8 @@ from .coordinator import SIGNAL_UPDATE
 
 class YAMLCheckerEntity(Entity):
     _attr_has_entity_name = True
+    # State changes are pushed by the scan dispatcher signal; nothing to poll.
+    _attr_should_poll = False
 
     def __init__(self, entry, key):
         self.coordinator = entry.runtime_data.coordinator

@@ -588,3 +588,51 @@ async def test_complete_clean_include_graph_reports_full_coverage(hass, tmp_path
     assert (scan["scope"], scan["files_scanned"], scan["files_not_covered"], scan["outside_include_graph"]) == ("include_graph", 3, 0, 1)
     assert scan["include_problem_reasons"] == {}
     assert ".yaml" not in repr(scan) and "/" not in repr(scan)
+
+
+async def test_pasted_yaml_is_parsed_off_the_event_loop(hass, hass_ws_client, monkeypatch):
+    """check_syntax is CPU work (up to 64 KB / 20,000 events): never on the loop."""
+    await _setup(hass)
+    loop_thread = threading.get_ident()
+    calls = []
+    real = yaml_ws.check_syntax
+
+    def recording_check(source):
+        calls.append(threading.get_ident())
+        return real(source)
+
+    monkeypatch.setattr(yaml_ws, "check_syntax", recording_check)
+    executor_jobs = []
+    original_executor = hass.async_add_executor_job
+
+    def recording_executor(target, *args):
+        executor_jobs.append(target)
+        return original_executor(target, *args)
+
+    monkeypatch.setattr(hass, "async_add_executor_job", recording_executor)
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/check_syntax", "yaml": "x: [unterminated\n"})
+    response = await client.receive_json()
+    assert response["success"] is True and response["result"]["status"] == "invalid"
+    assert executor_jobs.count(recording_check) == 1
+    assert len(calls) == 1 and calls[0] != loop_thread
+
+
+async def test_every_entity_is_pushed_not_polled(hass, monkeypatch):
+    """Entities update from the scan dispatcher; Home Assistant must not poll them."""
+    from homeassistant.helpers import entity_platform
+    from custom_components.ha_yaml_checker import binary_sensor, button, coordinator as yaml_coordinator, sensor
+    from custom_components.ha_yaml_checker.entity import YAMLCheckerEntity
+
+    classes = {cls for module in (sensor, binary_sensor, button) for cls in vars(module).values()
+               if isinstance(cls, type) and issubclass(cls, YAMLCheckerEntity) and cls is not YAMLCheckerEntity}
+    assert len(classes) == 6
+    for cls in classes:
+        assert object.__new__(cls).should_poll is False, cls.__name__
+
+    monkeypatch.setattr(yaml_coordinator, "scan_files", _scan_with_includes)
+    await _setup(hass)
+    entities = [entity for platform in entity_platform.async_get_platforms(hass, DOMAIN)
+                for entity in platform.entities.values()]
+    assert len(entities) == 6
+    assert all(entity.should_poll is False for entity in entities)

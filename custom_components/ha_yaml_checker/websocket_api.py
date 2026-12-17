@@ -40,9 +40,15 @@ async def ws_check_syntax(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Parse pasted YAML in memory; return no content or exception text."""
-    if _available(hass, connection, msg, paste=True):
-        connection.send_result(msg["id"], check_syntax(msg["yaml"]))
+    """Parse pasted YAML in memory; return no content or exception text.
+
+    Parsing up to 64 KB / 20,000 events is CPU work, so it runs in an executor
+    and never blocks the event loop.
+    """
+    if not _available(hass, connection, msg, paste=True):
+        return
+    result = await hass.async_add_executor_job(check_syntax, msg["yaml"])
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/scan_files"})

@@ -15,6 +15,8 @@
 - On a 12-hour clock the last scan time reads "checked 8:05 AM", not "08:05 AM".
 - A disabled Check button no longer brightens on hover.
 - A cut-off card name on the button and tile sizes shows in full on hover.
+- Checking pasted YAML no longer makes Home Assistant pause. A large paste could hold up everything else for a moment (over a second on a Raspberry Pi) while it was read; this now happens in the background.
+- The YAML Checker sensors and button are no longer polled every 30 seconds. They already update the moment a scan finishes, so the extra work is gone.
 
 ## 5.4.2 (2026-12-07)
 
