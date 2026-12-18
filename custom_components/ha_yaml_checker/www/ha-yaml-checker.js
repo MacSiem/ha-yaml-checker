@@ -2471,6 +2471,15 @@ class HAYamlChecker extends HTMLElement {
   }
 
   static get PASTE_MAX_BYTES() { return 65536; }
+  // "1 błąd, 5 ostrzeżeń, 2 wskazówki" / "1 error, 5 warnings, 2 hints":
+  // plural forms, lower case; hints only when there are any.
+  static pasteTally({ errors = 0, warnings = 0, hints = 0 }, lang) {
+    const pl = lang === 'pl';
+    const parts = [ycPlural(errors, pl, pl ? ['błąd', 'błędy', 'błędów'] : ['error', 'errors']),
+      ycPlural(warnings, pl, pl ? ['ostrzeżenie', 'ostrzeżenia', 'ostrzeżeń'] : ['warning', 'warnings'])];
+    if (hints > 0) parts.push(ycPlural(hints, pl, pl ? ['wskazówka', 'wskazówki', 'wskazówek'] : ['hint', 'hints']));
+    return parts.join(', ');
+  }
   // Entity domains for the missing-quotes check: input_* and the platforms
   // whose entity IDs appear in templates.
   static get ENTITY_DOMAINS() {
@@ -4450,6 +4459,11 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   _renderPasteValidate() {
     const { errors = [], warnings = [], lineCount = 0 } = this._pasteErrors || {};
+    // Counted by what each row shows: ❌ error, ⚠️ warning, ℹ️ hint.
+    const rows = [...errors, ...warnings];
+    const tally = { errors: rows.filter(row => row.severity === 'error').length,
+      warnings: rows.filter(row => row.severity === 'warning').length };
+    tally.hints = rows.length - tally.errors - tally.warnings;
     const syntax = this._pasteSyntax;
     const syntaxLabel = syntax?.status === 'valid' ? (this._lang === 'pl' ? 'Składnia YAML poprawna (parser HA)' : 'YAML syntax valid (HA parser)')
       : syntax?.status === 'invalid' && syntax?.reason === 'invalid_encoding'
@@ -4476,10 +4490,10 @@ ${_RESPONSIVE_CONTROL_CSS}
           ${syntax ? `<div class="note-box" role="status">${syntax.status === 'valid' ? '✅' : syntax.status === 'invalid' ? '❌' : 'ℹ️'} ${syntaxLabel}${syntax.status === 'invalid' && Number.isInteger(syntax.line) ? ` — ${this._lang === 'pl' ? 'linia' : 'line'} ${syntax.line}${Number.isInteger(syntax.column) ? `:${syntax.column}` : ''}` : ''}</div>` : ''}
           ${this._pasteErrors && (errors.length || warnings.length) ? `
             <div class="paste-results">
-              <div class="result-header ${errors.length ? 'error' : 'warning'}">
-                <span class="result-icon">${errors.length ? '❌' : '⚠️'}</span>
+              <div class="result-header ${tally.errors ? 'error' : tally.warnings ? 'warning' : 'info'}">
+                <span class="result-icon">${tally.errors ? '❌' : tally.warnings ? '⚠️' : 'ℹ️'}</span>
                 <div>
-                  <strong>${errors.length} ${this._t.errors}, ${warnings.length} ${this._t.warnings}</strong>
+                  <strong>${this._esc(HAYamlChecker.pasteTally(tally, this._lang))}</strong>
                   <small>${this._t.lineCountLabel} ${lineCount} | ${this._t.clientValidation}</small>
                 </div>
               </div>
@@ -4739,6 +4753,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       .result-header.success { background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.25); }
       .result-header.error { background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.25); }
       .result-header.warning { background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.25); }
+      .result-header.info { background: color-mix(in srgb, var(--primary-color, #03a9f4) 8%, transparent); border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 25%, transparent); }
       .result-icon { font-size: 22px; }
       .result-header div { flex: 1 1 10rem; min-width: 0; overflow-wrap: break-word; }
       .result-header strong { display: block; font-size: 14px; }

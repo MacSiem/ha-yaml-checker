@@ -150,6 +150,10 @@ test('legacy full card renders byte for byte like 5.3.0 without variant', async 
     const hover = '.btn-primary:hover:not(:disabled) { opacity: 0.9; }';
     assert.equal(item.html.split(hover).length, 2, `${name}: one disabled-hover rule`);
     item.html = item.html.replace(hover, '.btn-primary:hover { opacity: 0.9; }');
+    // 5.4.3 (named exception): a paste summary with hints only has its own neutral header.
+    const info = '\n      .result-header.info { background: color-mix(in srgb, var(--primary-color, #03a9f4) 8%, transparent); border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 25%, transparent); }';
+    assert.equal(item.html.split(info).length, 2, `${name}: one hint-only header rule`);
+    item.html = item.html.replace(info, '');
     const badge = `<span class="version-badge">v${version}</span>`;
     assert.equal(item.html.split(badge).length, 2, `${name}: one version badge`);
     assert.equal(item.html.replace(badge, '<span class="version-badge">v5.3.0</span>'), golden.style + golden.cases[name].body, name);

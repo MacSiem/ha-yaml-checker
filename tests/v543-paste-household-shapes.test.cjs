@@ -246,3 +246,51 @@ for (const [assetName, assetPath] of ASSETS) {
     } finally { dom.window.close(); }
   });
 }
+
+// Paste summary: plural forms in lower case, hints (ℹ️) counted apart from warnings.
+for (const [assetName, assetPath] of ASSETS) {
+  test(`paste summary uses plural forms for 0/1/2/5/22 (${assetName})`, () => {
+    const { dom, Card } = load(assetPath);
+    try {
+      const expected = {
+        pl: { 0: ['0 błędów', '0 ostrzeżeń', '0 wskazówek'], 1: ['1 błąd', '1 ostrzeżenie', '1 wskazówka'],
+          2: ['2 błędy', '2 ostrzeżenia', '2 wskazówki'], 5: ['5 błędów', '5 ostrzeżeń', '5 wskazówek'],
+          22: ['22 błędy', '22 ostrzeżenia', '22 wskazówki'] },
+        en: { 0: ['0 errors', '0 warnings', '0 hints'], 1: ['1 error', '1 warning', '1 hint'],
+          2: ['2 errors', '2 warnings', '2 hints'], 5: ['5 errors', '5 warnings', '5 hints'],
+          22: ['22 errors', '22 warnings', '22 hints'] },
+      };
+      for (const lang of ['pl', 'en']) {
+        for (const n of [0, 1, 2, 5, 22]) {
+          const [e, w, h] = expected[lang][n];
+          assert.equal(Card.pasteTally({ errors: n, warnings: n, hints: n }, lang), n ? `${e}, ${w}, ${h}` : `${e}, ${w}`);
+        }
+        assert.equal(Card.pasteTally({ errors: 0, warnings: 0, hints: 2 }, lang), lang === 'pl' ? '0 błędów, 0 ostrzeżeń, 2 wskazówki' : '0 errors, 0 warnings, 2 hints');
+      }
+    } finally { dom.window.close(); }
+  });
+
+  test(`hints do not count as warnings in the rendered paste summary (${assetName})`, async () => {
+    const { dom } = load(assetPath);
+    try {
+      // Two hints only: the notify.notify tip and "mode: single".
+      const yaml = "alias: Notify\nactions:\n  - action: notify.notify\n    data:\n      message: Hi\nmode: single\n";
+      for (const [language, summary, words] of [['pl', /^0 błędów, 0 ostrzeżeń, \d+ wskazów(ka|ki|ek)$/, /Ostrzeżenia|Błędy/],
+        ['en', /^0 errors, 0 warnings, \d+ hints?$/, /Warnings|Errors/]]) {
+        const element = await paste(dom, yaml, { status: 'valid', language });
+        const rows = [...element._pasteErrors.errors, ...element._pasteErrors.warnings];
+        assert.ok(rows.length > 0 && rows.every(row => row.severity === 'info'), JSON.stringify(rows));
+        const header = element.shadowRoot.querySelector('#paste-result .result-header');
+        const strong = header.querySelector('strong').textContent.trim();
+        assert.match(strong, summary);
+        assert.doesNotMatch(strong, words);
+        assert.ok(header.classList.contains('info'));
+        assert.equal(header.querySelector('.result-icon').textContent, 'ℹ️');
+        const mixed = await paste(dom, "title: Status: on\n" + yaml, { status: 'invalid', language });
+        assert.match(mixed.shadowRoot.querySelector('#paste-result .result-header strong').textContent,
+          language === 'pl' ? /^0 błędów, 1 ostrzeżenie, \d+ wskazów/ : /^0 errors, 1 warning, \d+ hints?$/);
+        assert.ok(mixed.shadowRoot.querySelector('#paste-result .result-header').classList.contains('warning'));
+      }
+    } finally { dom.window.close(); }
+  });
+}
