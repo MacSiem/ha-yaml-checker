@@ -1282,7 +1282,7 @@ const YC_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-f
 .hat-l-line .yc-parts{flex:1 1 0;block-size:16px}
 .hat-l-summary.yc-parts{block-size:20px}
 .hat-l-line .hat-l-secondary.yc-parts::before{content:none}
-.yc-part{flex:0 1 auto;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.yc-part{flex:0 0 auto;max-inline-size:100%;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hat-l-line .yc-part::before,.yc-part+.yc-part::before{content:"·";padding-inline:.35em}
 .yc-part[data-kind=error]{color:var(--error-color);font-weight:600}
 .yc-part[data-kind=warn]{color:var(--warning-color);font-weight:600}
@@ -1460,7 +1460,7 @@ function ycDecorateSmall(host, summary, name) {
     node.classList.add('yc-parts');
     node.replaceChildren(...parts.map(part => {
       const span = doc.createElement('span');
-      span.className = 'yc-part'; span.dataset.kind = part.kind; span.textContent = part.text;
+      span.className = 'yc-part'; span.dataset.kind = part.kind; span.textContent = part.text; span.title = part.text;
       return span;
     }));
   };
@@ -2360,44 +2360,65 @@ class HAYamlChecker extends HTMLElement {
     ];
   }
 
-  // Indentation heuristic (5.4.3). Returns the first line (counted from 1) whose
-  // indentation step differs from the rest of the file, matches no level above,
-  // or goes deeper under a line that opens no block; null when consistent.
-  // Sequences and mappings keep their own step, so "key:" + "  - item" with the
-  // item's keys after the dash (2-space nesting) and 4-space nesting are both fine.
-  // Block scalars (| and >), multi-line flow values and comments are skipped;
-  // tabs are reported separately as errors.
-  static indentationIssue(lines) {
+  // YAML structure heuristic (5.4.3), only for when the HA parser did not run:
+  // a parser "valid" hides its findings. `issue` is the first line (counted
+  // from 1) whose indentation step differs from the rest of the file, matches
+  // no level above, or puts a key deeper under a line with a scalar value; null
+  // when consistent. `scalarLines` are the 0-based lines inside a multi-line
+  // value (block scalar | or >, single- or double-quoted scalar over several
+  // lines, multi-line flow [ ] / { }, plain scalar continuation): never checked
+  // as YAML structure. Sequences and mappings keep their own step, so "key:" +
+  // "  - item" with the item's keys after the dash and 4-space nesting are both
+  // consistent. Tabs are reported separately as errors. When in doubt: no issue.
+  static yamlStructure(lines) {
     const KEY = /^(?:"[^"]*"|'[^']*'|[^\s#'"{\[][^#]*?)\s*:(?:\s|$)/;
     const OPENS = /^(?:"[^"]*"|'[^']*'|[^\s#'"{\[][^#]*?)\s*:(?:\s+[&!]\S*)*\s*(?:#.*)?$/;
     const SCALAR = /(?:^|\s)[|>][1-9+-]{0,2}\s*(?:#.*)?$/;
     const balance = text => {
       let depth = 0, quote = '';
-      for (const ch of text) {
-        if (quote) { if (ch === quote) quote = ''; continue; }
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (quote === "'") { if (ch === "'") { if (text[i + 1] === "'") i++; else quote = ''; } continue; }
+        if (quote === '"') { if (ch === '\\') i++; else if (ch === '"') quote = ''; continue; }
         if (ch === '"' || ch === "'") quote = ch;
-        else if (ch === '#') break;
+        else if (ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) break;
         else if (ch === '[' || ch === '{') depth++;
         else if (ch === ']' || ch === '}') depth--;
       }
       return depth;
     };
+    // Index just after the closing quote, or -1 when the scalar goes on.
+    // Single quotes escape as '', double quotes with a backslash.
+    const closeQuote = (text, quote, from) => {
+      for (let i = from; i < text.length; i++) {
+        if (quote === "'") { if (text[i] === "'") { if (text[i + 1] === "'") { i++; continue; } return i + 1; } }
+        else if (text[i] === '\\') i++;
+        else if (text[i] === '"') return i + 1;
+      }
+      return -1;
+    };
+    const scalarLines = new Set();
     const units = { map: null, seq: null };
     let stack = [];
     let previous = null;
     let scalarOwner = -1;
     let flowDepth = 0;
     let quoteOpen = '';
+    let issue = null;
     for (let i = 0; i < lines.length; i++) {
       const raw = String(lines[i]).replace(/\r$/, '');
       const body = raw.trim();
       const indent = raw.match(/^ */)[0].length;
       if (scalarOwner >= 0) {
-        if (!body || indent > scalarOwner) continue;
+        if (!body || indent > scalarOwner) { scalarLines.add(i); continue; }
         scalarOwner = -1;
       }
-      if (quoteOpen) { if (raw.includes(quoteOpen)) quoteOpen = ''; continue; }
-      if (flowDepth > 0) { flowDepth = Math.max(0, flowDepth + balance(body)); continue; }
+      if (quoteOpen) {
+        scalarLines.add(i);
+        if (closeQuote(raw, quoteOpen, 0) >= 0) quoteOpen = '';
+        continue;
+      }
+      if (flowDepth > 0) { scalarLines.add(i); flowDepth = Math.max(0, flowDepth + balance(body)); continue; }
       if (!body || body.startsWith('#') || /^ *\t/.test(raw)) continue;
       if (/^(?:---|\.\.\.)(?:\s|$)/.test(body)) { stack = []; previous = null; continue; }
       // Columns this line opens: its indent, then the content after each "- ".
@@ -2410,38 +2431,58 @@ class HAYamlChecker extends HTMLElement {
       const isSeq = /^-(?:\s|$)/.test(body);
       if (previous && indent > previous.deepest) {
         if (!previous.opens) {
-          if (isSeq || KEY.test(body)) return { kind: 'parent', line: i + 1 };
-          continue; // continuation of a plain multi-line value
+          // A plain scalar may go on over deeper lines; a "key:" there is invalid YAML.
+          if (!issue && KEY.test(body) && previous.plain) issue = { kind: 'parent', line: i + 1 };
+          scalarLines.add(i);
+          continue;
         }
         const kind = isSeq ? 'seq' : 'map';
         const step = indent - previous.deepest;
         const other = units[kind === 'seq' ? 'map' : 'seq'];
         if (units[kind] === null) {
-          if (other !== null && step % 2 !== other % 2) return { kind: 'step', line: i + 1, step, unit: other };
+          if (!issue && other !== null && step % 2 !== other % 2) issue = { kind: 'step', line: i + 1, step, unit: other };
           units[kind] = step;
-        } else if (units[kind] !== step) {
-          return { kind: 'step', line: i + 1, step, unit: units[kind] };
+        } else if (!issue && units[kind] !== step) {
+          issue = { kind: 'step', line: i + 1, step, unit: units[kind] };
         }
         stack.push(...columns);
       } else {
         while (stack.length && stack[stack.length - 1] > indent) stack.pop();
-        if (stack.length && stack[stack.length - 1] !== indent) return { kind: 'level', line: i + 1, spaces: indent };
-        stack.pop();
+        if (!issue && stack.length && stack[stack.length - 1] !== indent) issue = { kind: 'level', line: i + 1, spaces: indent };
+        if (stack.length && stack[stack.length - 1] === indent) stack.pop();
         stack.push(...columns);
       }
       const deepest = columns[columns.length - 1];
-      const value = rest.replace(KEY, '').trim();
-      const blockScalar = (rest.startsWith('|') || rest.startsWith('>') || KEY.test(rest)) && SCALAR.test(rest);
-      previous = { deepest, opens: rest === '-' || rest === '' || OPENS.test(rest) || blockScalar };
+      const keyMatch = rest.match(KEY);
+      const value = (keyMatch ? rest.slice(keyMatch[0].length) : rest).trim();
+      const blockScalar = /^[|>]/.test(value) && SCALAR.test(rest);
+      const opens = rest === '-' || OPENS.test(rest) || blockScalar;
+      previous = { deepest, opens, plain: !opens && value !== '' && !/^["'\[{&*!|>]/.test(value) };
       if (blockScalar) { scalarOwner = deepest; continue; }
       if (/^[\[{]/.test(value)) { flowDepth = Math.max(0, balance(value)); continue; }
       const quote = value[0];
-      if ((quote === '"' || quote === "'") && value.indexOf(quote, 1) < 0) quoteOpen = quote;
+      if ((quote === '"' || quote === "'") && closeQuote(value, quote, 1) < 0) quoteOpen = quote;
     }
-    return null;
+    return { issue, scalarLines };
+  }
+
+  static indentationIssue(lines) {
+    return HAYamlChecker.yamlStructure(lines).issue;
   }
 
   static get PASTE_MAX_BYTES() { return 65536; }
+  // The same message (for example one best-practice tip on 183 lines) is one
+  // entry with a counter and its first line, in the order of first appearance.
+  static groupIssues(rows) {
+    const groups = new Map();
+    for (const row of rows) {
+      const key = `${row.severity}\u0000${row.msg}`;
+      const group = groups.get(key);
+      if (group) { group.count++; if (Number.isInteger(row.line) && row.line > 0 && !(group.line > 0)) group.line = row.line; }
+      else groups.set(key, { ...row, count: 1 });
+    }
+    return [...groups.values()];
+  }
   static utf8Length(text) {
     let bytes = 0;
     for (const ch of String(text)) {
@@ -2598,7 +2639,7 @@ class HAYamlChecker extends HTMLElement {
     } else if (boundary || previousLanguage !== this._lang) {
       // Translate the last checked value, not a newer unvalidated draft.
       if (this._pasteValidatedValue !== null) {
-        this._pasteErrors = this._validateYAML(this._pasteValidatedValue);
+        this._pasteErrors = this._parserCheckedFindings(this._validateYAML(this._pasteValidatedValue));
       }
       // _render keeps drafts, focus, selection, open details and inner scroll.
       this._render();
@@ -3576,6 +3617,7 @@ class HAYamlChecker extends HTMLElement {
       this._pasteSyntax = result?.schema === 'ha-yaml-syntax-v1'
         && ['valid', 'invalid', 'unsupported'].includes(result.status)
         ? result : { status: 'unavailable' };
+      this._pasteErrors = this._parserCheckedFindings(this._pasteErrors);
     } catch (error) {
       if (!context.current() || sequence !== this._pasteCheckSeq) return;
       const unsupported = ['unauthorized', 'unknown_command'].includes(error?.code);
@@ -3585,10 +3627,21 @@ class HAYamlChecker extends HTMLElement {
     this._refreshTab('paste-validate');
   }
 
+  // The HA parser confirmed the syntax: structure guesses (indentation, Jinja
+  // block balance) can only be false here, so they are dropped.
+  _parserCheckedFindings(findings) {
+    if (this._pasteSyntax?.status !== 'valid' || !findings) return findings;
+    const kept = rows => rows.filter(row => !row.parserCovered);
+    return { ...findings, errors: kept(findings.errors), warnings: kept(findings.warnings) };
+  }
+
   _validateYAML(text) {
     const errors = [];
     const warnings = [];
     const lines = text.split('\n');
+    // Lines inside a multi-line value are text, not YAML structure.
+    const structure = HAYamlChecker.yamlStructure(lines);
+    const inValue = i => structure.scalarLines.has(i);
 
     lines.forEach((line, i) => {
       if (/^ *\t/.test(line)) {
@@ -3599,7 +3652,7 @@ class HAYamlChecker extends HTMLElement {
         warnings.push({ line: i + 1, msg: this._t.trailingWhitespace, severity: 'info' });
       }
       // Empty value (key with no value)
-      const emptyVal = line.match(/^(\s*)([a-zA-Z_][a-zA-Z0-9_]*):\s*$/);
+      const emptyVal = inValue(i) ? null : line.match(/^(\s*)([a-zA-Z_][a-zA-Z0-9_]*):\s*$/);
       const nextValueLine = emptyVal
         ? lines.slice(i + 1).find(candidate => candidate.trim() && !candidate.trim().startsWith('#'))
         : null;
@@ -3612,19 +3665,21 @@ class HAYamlChecker extends HTMLElement {
         warnings.push({ line: i + 1, msg: this._t.emptyValue.replace('{key}', emptyVal[2]), severity: 'info' });
       }
     });
-    const indentIssue = HAYamlChecker.indentationIssue(lines);
+    const indentIssue = structure.issue;
     if (indentIssue) {
       const msg = indentIssue.kind === 'step'
         ? this._t.inconsistentIndent.replace('{step}', indentIssue.step).replace('{unit}', indentIssue.unit)
         : indentIssue.kind === 'level'
           ? this._t.indentNoLevel.replace('{spaces}', indentIssue.spaces)
           : this._t.indentNoParent;
-      warnings.push({ line: indentIssue.line, msg, severity: 'warning' });
+      // Shown only while the HA parser has not confirmed the syntax.
+      warnings.push({ line: indentIssue.line, msg, severity: 'warning', parserCovered: true });
     }
 
     // Check duplicate root keys
     const rootKeys = {};
     lines.forEach((line, i) => {
+      if (inValue(i)) return;
       const match = line.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*:/);
       if (match) {
         const key = match[1];
@@ -3636,14 +3691,15 @@ class HAYamlChecker extends HTMLElement {
       }
     });
 
-    // Check unquoted colons in values
+    // Check unquoted colons in values. Only ": " (or a final ":") ends a plain
+    // value; "mdi:test-tube", "10:00" or a URL are valid YAML.
     lines.forEach((line, i) => {
-      if (line.trim().startsWith('#')) return;
+      if (line.trim().startsWith('#') || inValue(i)) return;
       const valueMatch = line.match(/^[\s-]*[a-zA-Z_][^:]*:\s+(.+)$/);
       if (valueMatch) {
         const val = valueMatch[1].trim();
         if (!val.startsWith('"') && !val.startsWith("'") && !val.startsWith('{') && !val.startsWith('[') && !val.startsWith('|') && !val.startsWith('>')) {
-          if (/[^{]:/.test(val)) {
+          if (/:(?:\s|$)/.test(val.replace(/\s+#.*$/, ''))) {
             warnings.push({ line: i + 1, msg: this._t.possibleUnquotedColon.replace('{value}', val.substring(0, 60)), severity: 'warning' });
           }
         }
@@ -3814,26 +3870,45 @@ class HAYamlChecker extends HTMLElement {
     });
 
     // ── Jinja2 control flow validation ────────────────────────────────────
+    // Tags are read over the whole text, so "{% endif" and "%}" on two lines of
+    // a multi-line value still close the block. YAML comment lines, Jinja
+    // comments and {% raw %} blocks are left out. Shown only while the HA
+    // parser has not confirmed the syntax.
+    const blank = part => part.replace(/[^\n]/g, ' ');
+    const source = lines.map(line => /^\s*#/.test(line) ? '' : line).join('\n')
+      .replace(/\{#[\s\S]*?#\}/g, blank)
+      .replace(/\{%[-+]?\s*raw\s*[-+]?%\}[\s\S]*?\{%[-+]?\s*endraw\s*[-+]?%\}/g, blank);
+    const lineAt = (() => {
+      const starts = [0];
+      for (let k = 0; k < source.length; k++) if (source[k] === '\n') starts.push(k + 1);
+      return index => {
+        let lo = 0, hi = starts.length - 1;
+        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= index) lo = mid; else hi = mid - 1; }
+        return lo;
+      };
+    })();
     const ifStack = [];
     const forStack = [];
-    lines.forEach((line, i) => {
-      const t = line.trim();
-      if (/{%-?\s*if\s+/.test(t) && !/{%-?\s*elif\s+/.test(t)) ifStack.push({ line: i + 1, txt: t.substring(0, 40) });
-      if (/{%-?\s*endif\s*-?%}/.test(t)) {
-        if (ifStack.length === 0) errors.push({ line: i + 1, msg: this._t.endifWithoutIf, severity: 'error' });
+    const tag = /\{%[-+]?\s*(if|endif|for|endfor|set)\b([\s\S]*?)[-+]?%\}/g;
+    for (const match of source.matchAll(tag)) {
+      const row = lineAt(match.index);
+      const block = { line: row + 1, txt: lines[row].trim().substring(0, 40) };
+      const [, name, rest] = match;
+      if (name === 'if') ifStack.push(block);
+      else if (name === 'for') forStack.push(block);
+      else if (name === 'endif') {
+        if (ifStack.length === 0) errors.push({ line: row + 1, msg: this._t.endifWithoutIf, severity: 'error', parserCovered: true });
         else ifStack.pop();
-      }
-      if (/{%-?\s*for\s+/.test(t)) forStack.push({ line: i + 1, txt: t.substring(0, 40) });
-      if (/{%-?\s*endfor\s*-?%}/.test(t)) {
-        if (forStack.length === 0) errors.push({ line: i + 1, msg: this._t.endforWithoutFor, severity: 'error' });
+      } else if (name === 'endfor') {
+        if (forStack.length === 0) errors.push({ line: row + 1, msg: this._t.endforWithoutFor, severity: 'error', parserCovered: true });
         else forStack.pop();
+      } else if (!/^\s+[\w.]+(?:\s*,\s*[\w.]+)*\s*(?:=|$)/.test(rest) && !/^\s+\w+\s*\|/.test(rest)) {
+        warnings.push({ line: row + 1, msg: this._t.jinja2SyntaxError, severity: 'warning', parserCovered: true });
       }
-      if (/{%-?\s*set\s+/.test(t) && !/{%-?\s*set\s+\w+\s*=/.test(t) && !/{%-?\s*set\s+\w+\s*%}/.test(t)) {
-        warnings.push({ line: i + 1, msg: this._t.jinja2SyntaxError, severity: 'warning' });
-      }
-    });
-    ifStack.forEach(b => errors.push({ line: b.line, msg: this._t.unclosedIf.replace('{value}', b.txt), severity: 'error' }));
-    forStack.forEach(b => errors.push({ line: b.line, msg: this._t.unclosedFor.replace('{value}', b.txt), severity: 'error' }));
+    }
+    ifStack.forEach(b => errors.push({ line: b.line, msg: this._t.unclosedIf.replace('{value}', b.txt), severity: 'error', parserCovered: true }));
+    forStack.forEach(b => errors.push({ line: b.line, msg: this._t.unclosedFor.replace('{value}', b.txt), severity: 'error', parserCovered: true }));
+    errors.sort((x, y) => x.line - y.line);
 
     return { errors, warnings, lineCount: lines.length };
   }
@@ -4381,10 +4456,10 @@ ${_RESPONSIVE_CONTROL_CSS}
                   <small>${this._t.lineCountLabel} ${lineCount} | ${this._t.clientValidation}</small>
                 </div>
               </div>
-              ${[...errors, ...warnings].map(e => `
+              ${HAYamlChecker.groupIssues([...errors, ...warnings]).map(e => `
                 <div class="issue-item ${e.severity}">
                   <span class="issue-icon">${e.severity === 'error' ? '❌' : e.severity === 'warning' ? '⚠️' : 'ℹ️'}</span>
-                  <div>${Number.isInteger(e.line) && e.line > 0 ? `<small style="color:var(--text-secondary)">${this._lang === 'pl' ? 'Linia' : 'Line'} ${this._esc(e.line)}:</small> ` : ''}${this._esc(e.msg)}</div>
+                  <div>${Number.isInteger(e.line) && e.line > 0 ? `<small style="color:var(--text-secondary)">${this._lang === 'pl' ? 'Linia' : 'Line'} ${this._esc(e.line)}:</small> ` : ''}${this._esc(e.msg)}${e.count > 1 ? ` <small style="color:var(--text-secondary)">(${this._esc(e.count)}×)</small>` : ''}</div>
                 </div>
               `).join('')}
             </div>

@@ -19,6 +19,10 @@
 - The YAML Checker sensors and button are no longer polled every 30 seconds. They already update the moment a scan finishes, so the extra work is gone.
 - Paste: text over 64 KB now says why its syntax was not checked ("the text is over 64 KB, so the HA parser did not check it") and points to the Files tab, instead of only "YAML syntax not verified". Such text is no longer sent to Home Assistant at all. Text with over 20,000 YAML elements gets the same kind of explanation.
 - Paste: standard automations and scripts (a list item `- alias:` with its keys two spaces further in) no longer get a false "Inconsistent indentation: mixed 2-space and 4-space" warning on "Line 0". The warning now appears only for a step that really differs (for example 3 spaces next to 2, or a line that matches no level above), with the line where it starts; a tab in the indentation is still an error on its own line.
+- Paste: when Home Assistant's parser says the YAML is valid, the card no longer adds its own guesses about indentation or unclosed `{% if %}` / `{% for %}` blocks. Without the parser, text inside a value that spans several lines (a quoted Jinja template, also with `''` inside, or plain text) is no longer read as YAML structure, and `{% endif` with `%}` on the next line counts as closed.
+- Paste: values such as `icon: mdi:test-tube`, `at: 10:00` or a URL no longer get "value contains ':' without quotes"; only a colon followed by a space (or at the end) is reported.
+- Paste: the same tip on many lines (for example *Consider current template sensor syntax*) is shown once, with its first line and how many times it occurs.
+- On the tile at 360 and 390 px, "checked 06:10" is no longer cut off: a part that does not fit moves out whole, and each part shows its full text on hover.
 
 ## 5.4.2 (2026-12-07)
 
