@@ -222,3 +222,27 @@ for (const [assetName, assetPath] of ASSETS) {
     } finally { dom.window.close(); }
   });
 }
+
+// P-HOME on 515483a: "Missing quotes in argument: is_state(trigger.entity_id,"
+// on a valid file. Only a bare entity ID of a known domain is reported.
+for (const [assetName, assetPath] of ASSETS) {
+  test(`missing quotes only for a bare entity ID, never for a variable (${assetName})`, () => {
+    const { dom, Card } = load(assetPath);
+    try {
+      const QUOTES = /Brak cudzysłowów w argumencie|Missing quotes in argument/;
+      const check = (yaml, lang) => findings(Card, yaml, lang).filter(row => QUOTES.test(row.msg));
+      for (const lang of ['pl', 'en']) {
+        assert.deepEqual(check("value_template: \"{{ is_state(trigger.entity_id, 'on') }}\"\n", lang), []);
+        assert.deepEqual(check("value_template: \"{{ is_state(repeat.item, 'on') }}\"\n", lang), []);
+        assert.deepEqual(check("value_template: >\n  {% set ent = 'light.kitchen' %}\n  {{ is_state(ent, 'on') }}\n", lang), []);
+        assert.deepEqual(check("value_template: >\n  {% for light in lights %}{{ is_state(light.entity_id, 'on') }}{% endfor %}\n", lang), []);
+        assert.deepEqual(check("value_template: \"{{ is_state('light.kitchen', 'on') and state_attr(this.entity_id, 'x') }}\"\n", lang), []);
+        const real = check("alias: Kitchen\nvalue_template: \"{{ is_state(light.kitchen, 'on') }}\"\n", lang);
+        assert.equal(real.length, 1, JSON.stringify(real));
+        assert.equal(real[0].line, 2);
+        assert.match(real[0].msg, /is_state\(light\.kitchen,/);
+        assert.equal(check("t: \"{{ states(input_boolean.guest) }}\"\n", lang).length, 1);
+      }
+    } finally { dom.window.close(); }
+  });
+}

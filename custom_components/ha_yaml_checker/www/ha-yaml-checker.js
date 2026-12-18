@@ -2471,6 +2471,23 @@ class HAYamlChecker extends HTMLElement {
   }
 
   static get PASTE_MAX_BYTES() { return 65536; }
+  // Entity domains for the missing-quotes check: input_* and the platforms
+  // whose entity IDs appear in templates.
+  static get ENTITY_DOMAINS() {
+    if (!HAYamlChecker._entityDomains) HAYamlChecker._entityDomains = new Set(['air_quality', 'alarm_control_panel', 'assist_satellite', 'automation',
+      'binary_sensor', 'button', 'calendar', 'camera', 'climate', 'conversation', 'counter', 'cover', 'date', 'datetime',
+      'device_tracker', 'event', 'fan', 'group', 'humidifier', 'image', 'input_boolean', 'input_button', 'input_datetime',
+      'input_number', 'input_select', 'input_text', 'lawn_mower', 'light', 'lock', 'media_player', 'notify', 'number',
+      'person', 'plant', 'remote', 'scene', 'schedule', 'script', 'select', 'sensor', 'siren', 'stt', 'sun', 'switch',
+      'text', 'time', 'timer', 'todo', 'tts', 'update', 'vacuum', 'valve', 'wake_word', 'water_heater', 'weather', 'zone']);
+    return HAYamlChecker._entityDomains;
+  }
+  // Variables Home Assistant gives templates; never an entity domain here.
+  static get TEMPLATE_VARIABLES() {
+    if (!HAYamlChecker._templateVariables) HAYamlChecker._templateVariables = new Set(['trigger', 'this', 'states', 'state_attr', 'repeat', 'wait',
+      'context', 'loop', 'value_json', 'value', 'variables', 'namespace', 'ns', 'item', 'entity', 'entity_id']);
+    return HAYamlChecker._templateVariables;
+  }
   // The same message (for example one best-practice tip on 183 lines) is one
   // entry with a counter and its first line, in the order of first appearance.
   static groupIssues(rows) {
@@ -3804,6 +3821,15 @@ class HAYamlChecker extends HTMLElement {
       const allFuncs = new Set(j2f.functions);
       const allFilters = new Set(j2f.filters);
       const builtinJinja = new Set(['range','loop','caller','cycler','joiner','undefined','true','false','none','lipsum']);
+      // Names a template defines itself ({% set %}, {% for %}, macro arguments):
+      // "x.y" on such a name is an attribute, never an entity ID.
+      const defined = new Set();
+      for (const match of text.matchAll(/\{%[-+]?\s*(?:set|for)\s+([\w\s,]+?)\s*(?:=|in\b|%\}|[-+]%\})/g)) {
+        match[1].split(',').forEach(name => { if (name.trim()) defined.add(name.trim()); });
+      }
+      for (const match of text.matchAll(/\{%[-+]?\s*macro\s+\w+\s*\(([^)]*)\)/g)) {
+        match[1].split(',').forEach(arg => { const name = arg.split('=')[0].trim(); if (name) defined.add(name); });
+      }
       lines.forEach((line, i) => {
         if (line.trim().startsWith('#')) return;
         const tplBlocks = line.match(/\{\{[^}]*\}\}/g) || [];
@@ -3811,13 +3837,13 @@ class HAYamlChecker extends HTMLElement {
           if (/states\.[a-z_]+\.[a-z0-9_]+/.test(block)) {
             warnings.push({ line: i + 1, msg: this._t.oldStateFormat, severity: 'warning' });
           }
-          const unquotedArgs = block.match(/(?:states|is_state|state_attr|has_value)\(\s*([a-z_]+\.[a-z0-9_]+)\s*[,)]/g);
-          if (unquotedArgs) {
-            for (const ua of unquotedArgs) {
-              if (!/['"]/.test(ua)) {
-                warnings.push({ line: i + 1, msg: this._t.missingQuotes.replace('{arg}', ua.trim()), severity: 'warning' });
-              }
-            }
+          // Only a bare entity ID of a known domain ("light.kitchen") is a
+          // missing-quotes mistake; trigger.entity_id, repeat.item or a
+          // {% set %} name are variables and stay as they are.
+          for (const ua of block.matchAll(/\b(?:states|is_state|is_state_attr|state_attr|has_value)\(\s*([a-z_]+)\.([a-z0-9_]+)\s*[,)]/g)) {
+            const domain = ua[1];
+            if (!HAYamlChecker.ENTITY_DOMAINS.has(domain) || HAYamlChecker.TEMPLATE_VARIABLES.has(domain) || defined.has(domain)) continue;
+            warnings.push({ line: i + 1, msg: this._t.missingQuotes.replace('{arg}', ua[0].trim()), severity: 'warning' });
           }
           const funcCalls = block.matchAll(/\b([a-z_]\w*)\s*\(/g);
           for (const fc of funcCalls) {
