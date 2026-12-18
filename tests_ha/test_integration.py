@@ -636,3 +636,15 @@ async def test_every_entity_is_pushed_not_polled(hass, monkeypatch):
                 for entity in platform.entities.values()]
     assert len(entities) == 6
     assert all(entity.should_poll is False for entity in entities)
+
+
+async def test_pasted_yaml_over_64_kb_reports_too_large(hass, hass_ws_client):
+    """The card explains the limit from this reason code; 65,536 bytes are still parsed."""
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    at_limit = "a: " + "x" * (65536 - 3)
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/check_syntax", "yaml": at_limit})
+    assert (await client.receive_json())["result"]["status"] == "valid"
+    await client.send_json({"id": 2, "type": f"{DOMAIN}/check_syntax", "yaml": at_limit + "x"})
+    result = (await client.receive_json())["result"]
+    assert result == {"schema": "ha-yaml-syntax-v1", "status": "unsupported", "reason": "too_large"}

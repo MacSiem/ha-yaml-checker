@@ -2360,6 +2360,96 @@ class HAYamlChecker extends HTMLElement {
     ];
   }
 
+  // Indentation heuristic (5.4.3). Returns the first line (counted from 1) whose
+  // indentation step differs from the rest of the file, matches no level above,
+  // or goes deeper under a line that opens no block; null when consistent.
+  // Sequences and mappings keep their own step, so "key:" + "  - item" with the
+  // item's keys after the dash (2-space nesting) and 4-space nesting are both fine.
+  // Block scalars (| and >), multi-line flow values and comments are skipped;
+  // tabs are reported separately as errors.
+  static indentationIssue(lines) {
+    const KEY = /^(?:"[^"]*"|'[^']*'|[^\s#'"{\[][^#]*?)\s*:(?:\s|$)/;
+    const OPENS = /^(?:"[^"]*"|'[^']*'|[^\s#'"{\[][^#]*?)\s*:(?:\s+[&!]\S*)*\s*(?:#.*)?$/;
+    const SCALAR = /(?:^|\s)[|>][1-9+-]{0,2}\s*(?:#.*)?$/;
+    const balance = text => {
+      let depth = 0, quote = '';
+      for (const ch of text) {
+        if (quote) { if (ch === quote) quote = ''; continue; }
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '#') break;
+        else if (ch === '[' || ch === '{') depth++;
+        else if (ch === ']' || ch === '}') depth--;
+      }
+      return depth;
+    };
+    const units = { map: null, seq: null };
+    let stack = [];
+    let previous = null;
+    let scalarOwner = -1;
+    let flowDepth = 0;
+    let quoteOpen = '';
+    for (let i = 0; i < lines.length; i++) {
+      const raw = String(lines[i]).replace(/\r$/, '');
+      const body = raw.trim();
+      const indent = raw.match(/^ */)[0].length;
+      if (scalarOwner >= 0) {
+        if (!body || indent > scalarOwner) continue;
+        scalarOwner = -1;
+      }
+      if (quoteOpen) { if (raw.includes(quoteOpen)) quoteOpen = ''; continue; }
+      if (flowDepth > 0) { flowDepth = Math.max(0, flowDepth + balance(body)); continue; }
+      if (!body || body.startsWith('#') || /^ *\t/.test(raw)) continue;
+      if (/^(?:---|\.\.\.)(?:\s|$)/.test(body)) { stack = []; previous = null; continue; }
+      // Columns this line opens: its indent, then the content after each "- ".
+      const columns = [indent];
+      let rest = raw.slice(indent).replace(/\s+$/, '');
+      for (let dash = rest.match(/^-( +)/); dash; dash = rest.match(/^-( +)/)) {
+        columns.push(columns[columns.length - 1] + 1 + dash[1].length);
+        rest = rest.slice(1 + dash[1].length);
+      }
+      const isSeq = /^-(?:\s|$)/.test(body);
+      if (previous && indent > previous.deepest) {
+        if (!previous.opens) {
+          if (isSeq || KEY.test(body)) return { kind: 'parent', line: i + 1 };
+          continue; // continuation of a plain multi-line value
+        }
+        const kind = isSeq ? 'seq' : 'map';
+        const step = indent - previous.deepest;
+        const other = units[kind === 'seq' ? 'map' : 'seq'];
+        if (units[kind] === null) {
+          if (other !== null && step % 2 !== other % 2) return { kind: 'step', line: i + 1, step, unit: other };
+          units[kind] = step;
+        } else if (units[kind] !== step) {
+          return { kind: 'step', line: i + 1, step, unit: units[kind] };
+        }
+        stack.push(...columns);
+      } else {
+        while (stack.length && stack[stack.length - 1] > indent) stack.pop();
+        if (stack.length && stack[stack.length - 1] !== indent) return { kind: 'level', line: i + 1, spaces: indent };
+        stack.pop();
+        stack.push(...columns);
+      }
+      const deepest = columns[columns.length - 1];
+      const value = rest.replace(KEY, '').trim();
+      const blockScalar = (rest.startsWith('|') || rest.startsWith('>') || KEY.test(rest)) && SCALAR.test(rest);
+      previous = { deepest, opens: rest === '-' || rest === '' || OPENS.test(rest) || blockScalar };
+      if (blockScalar) { scalarOwner = deepest; continue; }
+      if (/^[\[{]/.test(value)) { flowDepth = Math.max(0, balance(value)); continue; }
+      const quote = value[0];
+      if ((quote === '"' || quote === "'") && value.indexOf(quote, 1) < 0) quoteOpen = quote;
+    }
+    return null;
+  }
+
+  static get PASTE_MAX_BYTES() { return 65536; }
+  static utf8Length(text) {
+    let bytes = 0;
+    for (const ch of String(text)) {
+      const code = ch.codePointAt(0);
+      bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    }
+    return bytes;
+  }
   static get DEPRECATED_PATTERNS() { return this.deprecatedPatterns('en'); }
   static deprecatedPatterns(lang = 'en') {
     const t = (pl, en) => lang === 'pl' ? pl : en;
@@ -2594,7 +2684,9 @@ class HAYamlChecker extends HTMLElement {
         configFilesNote: "Pliki konfiguracji (status nieznany — zawartość plików nie została sprawdzona)",
         trailingWhitespace: "Spacja na końcu linii",
         emptyValue: "Pusta wartość dla klucza \"{key}\" — sprawdź, czy jest zamierzona",
-        inconsistentIndent: "Niespójne wcięcia: mieszane 2 spacje ({count2}x) i 4 spacje ({count4}x). Zalecane: 2 spacje.",
+        inconsistentIndent: "Niespójne wcięcia: wcięcie o {step} spacji, a wcześniej w pliku o {unit}. Używaj jednego kroku w całym pliku (zwykle 2 spacje).",
+        indentNoLevel: "Niespójne wcięcia: {spaces} spacji nie pasuje do żadnego poziomu wyżej.",
+        indentNoParent: "Niespójne wcięcia: linia jest wcięta głębiej niż poprzednia, a poprzednia nie otwiera bloku.",
         duplicateRootKey: "Powtórzony klucz na najwyższym poziomie: \"{key}\" (pierwszy: linia {line})",
         possibleUnquotedColon: "Możliwy problem: wartość zawiera \":\" bez cudzysłowów: {value}",
         automationNoAlias: "Automatyzacja bez pola alias — alias ułatwia rozpoznanie automatyzacji",
@@ -2702,7 +2794,9 @@ class HAYamlChecker extends HTMLElement {
         configFilesNote: 'Config files (status unknown \u2014 HA API does not expose file contents)',
         trailingWhitespace: 'Trailing whitespace',
         emptyValue: 'Empty value for key "{key}" — verify if intentional',
-        inconsistentIndent: 'Inconsistent indentation: mixed 2-space ({count2}x) and 4-space ({count4}x). Recommended: 2 spaces.',
+        inconsistentIndent: 'Inconsistent indentation: indented by {step} spaces, earlier in the file by {unit}. Use one step throughout the file (usually 2 spaces).',
+        indentNoLevel: 'Inconsistent indentation: {spaces} spaces match no level above.',
+        indentNoParent: 'Inconsistent indentation: the line is indented deeper than the previous one, which does not open a block.',
         duplicateRootKey: 'Duplicate root-level key: "{key}" (first: line {line})',
         possibleUnquotedColon: 'Possible issue: value contains ":" without quotes: {value}',
         automationNoAlias: 'Automation without alias field — add alias for better debugging',
@@ -3469,6 +3563,13 @@ class HAYamlChecker extends HTMLElement {
       this._refreshTab('paste-validate');
       return;
     }
+    // Same limit as the integration's parser (syntax.py MAX_BYTES): larger text is never sent.
+    if (HAYamlChecker.utf8Length(value) > HAYamlChecker.PASTE_MAX_BYTES) {
+      this._pasteSyntax = { schema: 'ha-yaml-syntax-v1', status: 'unsupported', reason: 'too_large' };
+      this._finishReport(reportToken, {syntax:this._pasteSyntax,heuristic:this._pasteErrors});
+      this._refreshTab('paste-validate');
+      return;
+    }
     try {
       const result = await hass.callWS({ type: 'ha_yaml_checker/check_syntax', yaml: value });
       if (sequence !== this._pasteCheckSeq) return;
@@ -3489,10 +3590,8 @@ class HAYamlChecker extends HTMLElement {
     const warnings = [];
     const lines = text.split('\n');
 
-    // Indentation consistency: detect mix of 2-space and 4-space
-    const indentLevels = { 2: 0, 4: 0 };
     lines.forEach((line, i) => {
-      if (/^\t/.test(line)) {
+      if (/^ *\t/.test(line)) {
         errors.push({ line: i + 1, msg: this._t.tabsIndentation, severity: 'error' });
       }
       // Trailing spaces
@@ -3512,16 +3611,15 @@ class HAYamlChecker extends HTMLElement {
       if (emptyVal && !hasBlockValue) {
         warnings.push({ line: i + 1, msg: this._t.emptyValue.replace('{key}', emptyVal[2]), severity: 'info' });
       }
-      // Count indent styles
-      const leadMatch = line.match(/^( +)/);
-      if (leadMatch) {
-        const spaces = leadMatch[1].length;
-        if (spaces % 4 === 0) indentLevels[4]++;
-        else if (spaces % 2 === 0) indentLevels[2]++;
-      }
     });
-    if (indentLevels[2] > 0 && indentLevels[4] > 0) {
-      warnings.push({ line: 0, msg: this._t.inconsistentIndent.replace('{count2}', indentLevels[2]).replace('{count4}', indentLevels[4]), severity: 'warning' });
+    const indentIssue = HAYamlChecker.indentationIssue(lines);
+    if (indentIssue) {
+      const msg = indentIssue.kind === 'step'
+        ? this._t.inconsistentIndent.replace('{step}', indentIssue.step).replace('{unit}', indentIssue.unit)
+        : indentIssue.kind === 'level'
+          ? this._t.indentNoLevel.replace('{spaces}', indentIssue.spaces)
+          : this._t.indentNoParent;
+      warnings.push({ line: indentIssue.line, msg, severity: 'warning' });
     }
 
     // Check duplicate root keys
@@ -4256,6 +4354,12 @@ ${_RESPONSIVE_CONTROL_CSS}
         ? (this._lang === 'pl' ? 'Nieprawidłowy tekst Unicode (nie można zakodować jako UTF-8)' : 'Invalid Unicode text (cannot be encoded as UTF-8)')
       : syntax?.status === 'invalid' ? (this._lang === 'pl' ? 'Błąd składni YAML' : 'YAML syntax error')
       : syntax?.status === 'checking' ? (this._lang === 'pl' ? 'Sprawdzanie składni…' : 'Checking syntax…')
+      : syntax?.status === 'unsupported' && syntax?.reason === 'too_large'
+        ? (this._lang === 'pl' ? 'Składnia YAML niezweryfikowana: tekst ma ponad 64 KB, więc parser HA go nie sprawdził. Sprawdź plik w zakładce Pliki.'
+          : 'YAML syntax not verified: the text is over 64 KB, so the HA parser did not check it. Check the file in the Files tab.')
+      : syntax?.status === 'unsupported' && syntax?.reason === 'too_complex'
+        ? (this._lang === 'pl' ? 'Składnia YAML niezweryfikowana: tekst ma ponad 20 000 elementów YAML, więc parser HA go nie sprawdził. Sprawdź plik w zakładce Pliki.'
+          : 'YAML syntax not verified: the text has over 20,000 YAML elements, so the HA parser did not check it. Check the file in the Files tab.')
       : (this._lang === 'pl' ? 'Składnia YAML niezweryfikowana' : 'YAML syntax not verified');
     return `
       <div class="tab-pane active" data-tab="paste-validate">
@@ -4280,7 +4384,7 @@ ${_RESPONSIVE_CONTROL_CSS}
               ${[...errors, ...warnings].map(e => `
                 <div class="issue-item ${e.severity}">
                   <span class="issue-icon">${e.severity === 'error' ? '❌' : e.severity === 'warning' ? '⚠️' : 'ℹ️'}</span>
-                  <div><small style="color:var(--text-secondary)">${this._lang === 'pl' ? 'Linia' : 'Line'} ${this._esc(e.line)}:</small> ${this._esc(e.msg)}</div>
+                  <div>${Number.isInteger(e.line) && e.line > 0 ? `<small style="color:var(--text-secondary)">${this._lang === 'pl' ? 'Linia' : 'Line'} ${this._esc(e.line)}:</small> ` : ''}${this._esc(e.msg)}</div>
                 </div>
               `).join('')}
             </div>

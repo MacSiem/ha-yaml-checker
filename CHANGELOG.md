@@ -17,6 +17,8 @@
 - A cut-off card name on the button and tile sizes shows in full on hover.
 - Checking pasted YAML no longer makes Home Assistant pause. A large paste could hold up everything else for a moment (over a second on a Raspberry Pi) while it was read; this now happens in the background.
 - The YAML Checker sensors and button are no longer polled every 30 seconds. They already update the moment a scan finishes, so the extra work is gone.
+- Paste: text over 64 KB now says why its syntax was not checked ("the text is over 64 KB, so the HA parser did not check it") and points to the Files tab, instead of only "YAML syntax not verified". Such text is no longer sent to Home Assistant at all. Text with over 20,000 YAML elements gets the same kind of explanation.
+- Paste: standard automations and scripts (a list item `- alias:` with its keys two spaces further in) no longer get a false "Inconsistent indentation: mixed 2-space and 4-space" warning on "Line 0". The warning now appears only for a step that really differs (for example 3 spaces next to 2, or a line that matches no level above), with the line where it starts; a tab in the indentation is still an error on its own line.
 
 ## 5.4.2 (2026-12-07)
 
