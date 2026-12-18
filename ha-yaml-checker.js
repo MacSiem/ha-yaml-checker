@@ -3627,8 +3627,9 @@ class HAYamlChecker extends HTMLElement {
     this._refreshTab('paste-validate');
   }
 
-  // The HA parser confirmed the syntax: structure guesses (indentation, Jinja
-  // block balance) can only be false here, so they are dropped.
+  // The HA parser confirmed the syntax: guesses about YAML structure
+  // (indentation, an unquoted colon, an empty value) are dropped. Jinja
+  // findings stay: the YAML parser does not check templates.
   _parserCheckedFindings(findings) {
     if (this._pasteSyntax?.status !== 'valid' || !findings) return findings;
     const kept = rows => rows.filter(row => !row.parserCovered);
@@ -3662,7 +3663,7 @@ class HAYamlChecker extends HTMLElement {
         (nextValueLine.match(/^ */)[0].length === emptyVal[1].length && /^ *-(?:\s|$)/.test(nextValueLine))
       );
       if (emptyVal && !hasBlockValue) {
-        warnings.push({ line: i + 1, msg: this._t.emptyValue.replace('{key}', emptyVal[2]), severity: 'info' });
+        warnings.push({ line: i + 1, msg: this._t.emptyValue.replace('{key}', emptyVal[2]), severity: 'info', parserCovered: true });
       }
     });
     const indentIssue = structure.issue;
@@ -3700,7 +3701,7 @@ class HAYamlChecker extends HTMLElement {
         const val = valueMatch[1].trim();
         if (!val.startsWith('"') && !val.startsWith("'") && !val.startsWith('{') && !val.startsWith('[') && !val.startsWith('|') && !val.startsWith('>')) {
           if (/:(?:\s|$)/.test(val.replace(/\s+#.*$/, ''))) {
-            warnings.push({ line: i + 1, msg: this._t.possibleUnquotedColon.replace('{value}', val.substring(0, 60)), severity: 'warning' });
+            warnings.push({ line: i + 1, msg: this._t.possibleUnquotedColon.replace('{value}', val.substring(0, 60)), severity: 'warning', parserCovered: true });
           }
         }
       }
@@ -3872,8 +3873,8 @@ class HAYamlChecker extends HTMLElement {
     // ── Jinja2 control flow validation ────────────────────────────────────
     // Tags are read over the whole text, so "{% endif" and "%}" on two lines of
     // a multi-line value still close the block. YAML comment lines, Jinja
-    // comments and {% raw %} blocks are left out. Shown only while the HA
-    // parser has not confirmed the syntax.
+    // comments and {% raw %} blocks are left out. Kept when the HA parser says
+    // valid: it does not check Jinja, so an unclosed block fails only at runtime.
     const blank = part => part.replace(/[^\n]/g, ' ');
     const source = lines.map(line => /^\s*#/.test(line) ? '' : line).join('\n')
       .replace(/\{#[\s\S]*?#\}/g, blank)
@@ -3897,17 +3898,17 @@ class HAYamlChecker extends HTMLElement {
       if (name === 'if') ifStack.push(block);
       else if (name === 'for') forStack.push(block);
       else if (name === 'endif') {
-        if (ifStack.length === 0) errors.push({ line: row + 1, msg: this._t.endifWithoutIf, severity: 'error', parserCovered: true });
+        if (ifStack.length === 0) errors.push({ line: row + 1, msg: this._t.endifWithoutIf, severity: 'error' });
         else ifStack.pop();
       } else if (name === 'endfor') {
-        if (forStack.length === 0) errors.push({ line: row + 1, msg: this._t.endforWithoutFor, severity: 'error', parserCovered: true });
+        if (forStack.length === 0) errors.push({ line: row + 1, msg: this._t.endforWithoutFor, severity: 'error' });
         else forStack.pop();
       } else if (!/^\s+[\w.]+(?:\s*,\s*[\w.]+)*\s*(?:=|$)/.test(rest) && !/^\s+\w+\s*\|/.test(rest)) {
-        warnings.push({ line: row + 1, msg: this._t.jinja2SyntaxError, severity: 'warning', parserCovered: true });
+        warnings.push({ line: row + 1, msg: this._t.jinja2SyntaxError, severity: 'warning' });
       }
     }
-    ifStack.forEach(b => errors.push({ line: b.line, msg: this._t.unclosedIf.replace('{value}', b.txt), severity: 'error', parserCovered: true }));
-    forStack.forEach(b => errors.push({ line: b.line, msg: this._t.unclosedFor.replace('{value}', b.txt), severity: 'error', parserCovered: true }));
+    ifStack.forEach(b => errors.push({ line: b.line, msg: this._t.unclosedIf.replace('{value}', b.txt), severity: 'error' }));
+    forStack.forEach(b => errors.push({ line: b.line, msg: this._t.unclosedFor.replace('{value}', b.txt), severity: 'error' }));
     errors.sort((x, y) => x.line - y.line);
 
     return { errors, warnings, lineCount: lines.length };

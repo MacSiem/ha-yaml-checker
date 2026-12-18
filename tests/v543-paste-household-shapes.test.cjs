@@ -122,20 +122,45 @@ for (const [assetName, assetPath] of ASSETS) {
     } finally { dom.window.close(); }
   });
 
-  test(`HA parser "valid" hides indentation and Jinja block guesses; other results keep them (${assetName})`, async () => {
+  test(`HA parser "valid" hides YAML structure guesses; other results keep them (${assetName})`, async () => {
     const { dom } = load(assetPath);
     try {
-      const yaml = "automation:\n  - alias: Three\n    trigger:\n       - platform: state\nx: '{% if a %}'\n";
+      const yaml = "automation:\n  - alias: Three\n    trigger:\n       - platform: state\ntitle: Status: on\nempty:\n";
+      const guesses = /Niespójne wcięcia|bez cudzysłowów|Pusta wartość|Inconsistent indentation|without quotes|Empty value/;
       const valid = await paste(dom, yaml, { status: 'valid' });
       const shown = valid.shadowRoot.getElementById('paste-result').textContent;
       assert.match(shown, /Składnia YAML poprawna \(parser HA\)/);
-      assert.doesNotMatch(shown, STRUCTURE);
+      assert.doesNotMatch(shown, guesses);
       assert.equal([...valid._pasteErrors.errors, ...valid._pasteErrors.warnings].some(row => row.parserCovered), false);
       valid.hass = { ...valid.hass, language: 'en' };
-      assert.doesNotMatch(valid.shadowRoot.getElementById('paste-result').textContent, STRUCTURE, 'a language change keeps them hidden');
+      assert.doesNotMatch(valid.shadowRoot.getElementById('paste-result').textContent, guesses, 'a language change keeps them hidden');
       const invalid = await paste(dom, yaml, { status: 'invalid' });
-      assert.match(invalid.shadowRoot.getElementById('paste-result').textContent, /Niespójne wcięcia/);
-      assert.match(invalid.shadowRoot.getElementById('paste-result').textContent, /Niezamknięty \{% if %\}/);
+      const kept = invalid.shadowRoot.getElementById('paste-result').textContent;
+      assert.match(kept, /Niespójne wcięcia/);
+      assert.match(kept, /bez cudzysłowów/);
+      assert.match(kept, /Pusta wartość/);
+    } finally { dom.window.close(); }
+  });
+
+  test(`parser "valid" keeps a real unclosed {% if %} in a multi-line quoted value: one error at its line (${assetName})`, async () => {
+    const { dom } = load(assetPath);
+    try {
+      const yaml = QUOTED_SINGLE.replace("{% if states(''sensor.state'') not in [''ok'', ''idle'', ''done''] %} Check\n          now: {{ now().strftime(''%H:%M'') }} {% endif %}",
+        "{% if states(''sensor.state'') not in [''ok'', ''idle'', ''done''] %} Check\n          now: {{ now().strftime(''%H:%M'') }}");
+      assert.notEqual(yaml, QUOTED_SINGLE);
+      const line = yaml.split('\n').findIndex(row => row.includes("{% if states(''sensor.state'')")) + 1;
+      for (const [language, pattern] of [['pl', /Niezamknięty \{% if %\}/], ['en', /Unclosed \{% if %\}/]]) {
+        const element = await paste(dom, yaml, { status: 'valid', language });
+        const jinja = [...element._pasteErrors.errors, ...element._pasteErrors.warnings].filter(row => STRUCTURE.test(row.msg));
+        assert.equal(jinja.length, 1, JSON.stringify(jinja));
+        assert.match(jinja[0].msg, pattern);
+        assert.equal(jinja[0].line, line);
+        assert.equal(jinja[0].severity, 'error');
+        assert.match(element.shadowRoot.getElementById('paste-result').textContent, pattern);
+        // The same file with the block closed: no Jinja finding with "valid".
+        const closed = await paste(dom, QUOTED_SINGLE, { status: 'valid', language });
+        assert.deepEqual([...closed._pasteErrors.errors, ...closed._pasteErrors.warnings].filter(row => STRUCTURE.test(row.msg)), []);
+      }
     } finally { dom.window.close(); }
   });
 
