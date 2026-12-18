@@ -1,4 +1,4 @@
-## 5.4.3 (Unreleased)
+## 5.4.3 (2026-12-18)
 
 - The card copy notice is back, but only where it helps: administrators with the integration installed see it while this card is loaded from a copy outside the integration (for example the HACS Dashboard download). It links to *Which copy of the card loads* in the README and closes with the × in its corner; closing it is remembered in that browser. Household members, card-only installs and the integration's own copy never show it.
 - Checked again on a 390 px phone: the five tabs sit in two even rows (3 + 2), so "Template" / "Szablon" is never alone on the second row (fixed in 5.4.1, now covered by a test).
