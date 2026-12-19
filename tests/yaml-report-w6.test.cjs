@@ -321,3 +321,23 @@ test('full consumer repaint cancels its modal and a queued old close cannot dism
   node(f.card,'cancel').click();
  }finally{f.dom.window.close();}
 });
+
+// YC-1: the exported paste report counts rows the way the paste summary shows them.
+test('paste export counts errors, warnings and hints apart (hints are not warnings)',()=>{
+ const r=reports();
+ finish(r,'paste',{syntax:{status:'valid'},heuristic:{lineCount:20,
+  errors:[{line:2,msg:poison,severity:'error'}],
+  warnings:[{line:3,msg:poison,severity:'warning'},{line:4,msg:poison,severity:'info'},{line:5,msg:poison,severity:'info'},{line:6,msg:poison,severity:'warning'}]}});
+ let row=JSON.parse(r.build({format:'json',language:'en'}).serialized).checks[3];
+ assert.equal(row.metrics.errors,1);assert.equal(row.metrics.warnings,2);assert.equal(row.metrics.hints,2);
+ assert.deepEqual(row.locations.map(l=>l.kind),['heuristic_error','heuristic_warning','heuristic_hint','heuristic_hint','heuristic_warning']);
+ for(const format of ['csv','txt']){const text=r.build({format,language:'en'}).serialized;assert.match(text,/hints/);}
+ // hints only: nothing to fix, so the status is not "partial"
+ finish(r,'paste',{syntax:{status:'valid'},heuristic:{lineCount:5,errors:[],warnings:[{line:1,msg:poison,severity:'info'}]}});
+ row=JSON.parse(r.build({format:'json',language:'en'}).serialized).checks[3];
+ assert.equal(row.metrics.warnings,0);assert.equal(row.metrics.hints,1);assert.equal(row.status,'success');
+ // a list that is not measured stays unmeasured
+ finish(r,'paste',{syntax:{status:'valid'},heuristic:{lineCount:5,errors:[]}});
+ row=JSON.parse(r.build({format:'json',language:'en'}).serialized).checks[3];
+ assert.equal(row.metrics.warnings,null);assert.equal(row.metrics.hints,null);
+});

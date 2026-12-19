@@ -24,6 +24,7 @@
 - Paste: "Missing quotes in argument" now appears only for a bare entity ID such as `is_state(light.kitchen, 'on')`. Variables like `trigger.entity_id`, `repeat.item`, `this.entity_id` or a name from `{% set %}` / `{% for %}` are no longer reported.
 - Paste: the same tip on many lines (for example *Consider current template sensor syntax*) is shown once, with its first line and how many times it occurs.
 - Paste: the summary uses proper plural forms in lower case ("1 error, 5 warnings", in Polish "1 błąd, 5 ostrzeżeń") instead of "1 Errors" / "1 Błędy". Hints (ℹ️), such as choosing a specific notify action, are counted on their own ("2 hints") and no longer add to the warnings; with hints only the summary is no longer shown as a warning.
+- Paste: the exported report counts errors, warnings and hints the way the summary on screen does. Hints (ℹ️) used to be added to the warnings in the report; they now have their own count (`hints`, and `heuristic_hint` in the locations), and a result with hints only is no longer reported as partial.
 - On the tile at 360 and 390 px, "checked 06:10" is no longer cut off: a part that does not fit moves out whole, and each part shows its full text on hover.
 
 ## 5.4.2 (2026-12-07)
