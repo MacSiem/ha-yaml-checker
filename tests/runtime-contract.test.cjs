@@ -317,6 +317,7 @@ test('system inventory reads native WebSocket registries, not nonexistent REST r
   const { instance, dom } = card();
   const calls = [];
   instance._hass = {
+    user: { id: 'qa', is_admin: true },
     callWS: async message => { calls.push(message.type); return [{}, {}]; },
     callApi: async (_method, route) => route === 'config' ? { version: '2026.9.3' } : '',
   };
@@ -334,6 +335,7 @@ test('log errors and warnings come from system_log/list; error_log and system_he
   const api = [];
   const ws = [];
   instance._hass = {
+    user: { id: 'qa', is_admin: true },
     callWS: async message => {
       ws.push(message.type);
       if (message.type !== 'system_log/list') return [];

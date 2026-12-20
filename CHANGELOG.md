@@ -26,6 +26,11 @@
 - Paste: the summary uses proper plural forms in lower case ("1 error, 5 warnings", in Polish "1 błąd, 5 ostrzeżeń") instead of "1 Errors" / "1 Błędy". Hints (ℹ️), such as choosing a specific notify action, are counted on their own ("2 hints") and no longer add to the warnings; with hints only the summary is no longer shown as a warning.
 - Paste: the exported report counts errors, warnings and hints the way the summary on screen does. Hints (ℹ️) used to be added to the warnings in the report; they now have their own count (`hints`, and `heuristic_hint` in the locations), and a result with hints only is no longer reported as partial.
 - On the tile at 360 and 390 px, "checked 06:10" is no longer cut off: a part that does not fit moves out whole, and each part shows its full text on hover.
+- Template tester: for a household member (not an administrator) the **Execute template** button is disabled with the hint "Running a template requires an administrator account" ("Wykonanie szablonu wymaga konta administratora"), the same as Config Check. The card no longer sends the request, so Home Assistant no longer logs an `Unauthorized` error and the browser no longer shows a 401. The file scan does not ask for the administrator-only system log for a household member either.
+- Files: a file shown as "skipped" (or with an encoding error) now says why on its row, in English and Polish: invalid UTF-8, over the size or complexity limit, not a regular file, unreadable or a symbolic link, scan limit reached. The reason used to be only in the tooltip.
+- Paste: when the HA parser did not check the text (for example a household member with the paste option off, or an over-64 KB text), the card says "Nothing was verified" ("Nic nie zweryfikowano") instead of "No heuristic warnings detected" next to "YAML syntax not verified".
+- Paste: an unquoted value that starts with `{{` or `{%` (for example `message: {{ states('sun.sun') }}`) now gets a warning: YAML reads it as a mapping, not a template, and Home Assistant rejects it. Quoted values and `>` / `|` blocks are not reported.
+- Paste: the !include hint no longer doubles the quotes around the file name (`referenced file "żółć/ąę"`), and a quoted name with a space is read whole.
 
 ## 5.4.2 (2026-12-07)
 

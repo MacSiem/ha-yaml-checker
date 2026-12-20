@@ -2724,6 +2724,7 @@ class HAYamlChecker extends HTMLElement {
         warningLabel: "Ostrzeżenie",
         infoLabel: "Informacja",
         tabsIndentation: "Tabulator zamiast spacji — YAML nie obsługuje tabulatorów we wcięciach",
+        unquotedTemplate: "Szablon zaczynający się od {opener} wymaga cudzysłowów (\"{{ … }}\" lub blok > albo |); bez nich YAML czyta go jako mapę, a nie szablon",
         includeFile: "Dołączony plik: {directive} \"{file}\" — Sprawdź ścieżkę względem config/",
         unclosedTemplate: "Niezamknięty szablon Jinja2: {value}",
         endifWithoutIf: "{% endif %} bez otwierającego {% if %}",
@@ -2834,6 +2835,7 @@ class HAYamlChecker extends HTMLElement {
         warningLabel: "Warning",
         infoLabel: "Information",
         tabsIndentation: "Tabs cannot be used for YAML indentation; use spaces",
+        unquotedTemplate: "A value starting with {opener} needs quotes (\"{{ … }}\") or a > / | block; unquoted, YAML reads it as a mapping, not a template",
         includeFile: "Include: {directive} referenced file \"{file}\" — verify the path relative to config/",
         unclosedTemplate: "Unclosed Jinja2 template: {value}",
         endifWithoutIf: "{% endif %} without an opening {% if %}",
@@ -3528,6 +3530,7 @@ class HAYamlChecker extends HTMLElement {
       let logErrors = '?';
       let logWarnings = '?';
       try {
+        if (hass?.user?.is_admin !== true) throw Error('administrators only');
         const logs = await hass.callWS({ type: 'system_log/list' });
         if (Array.isArray(logs)) {
           logErrors = logs.filter(entry => entry && ['ERROR', 'CRITICAL'].includes(entry.level)).length;
@@ -3596,6 +3599,8 @@ class HAYamlChecker extends HTMLElement {
     const template = this._templateValue;
     if (!template.trim()) return;
     if (!this._reportTransportAvailable()) return;
+    // POST /api/template is administrator-only: never send it for anyone else.
+    if (hass?.user?.is_admin !== true) return;
     if (this._templateLoading) return;
     const sequence = ++this._templateCheckSeq;
     this._templateLoading = true;
@@ -3740,6 +3745,17 @@ class HAYamlChecker extends HTMLElement {
       }
     });
 
+    // A plain (unquoted) value that starts with "{{" or "{%" is read as a YAML
+    // flow mapping, not as a template: Home Assistant rejects or mangles it. The
+    // YAML parser may still call it valid, so this is not hidden behind it.
+    lines.forEach((line, i) => {
+      if (line.trim().startsWith('#') || inValue(i)) return;
+      const value = line.match(/^\s*(?:-\s+)?(?:[A-Za-z_][\w.-]*:\s+)?(\{\{|\{%)/);
+      if (value) {
+        warnings.push({ line: i + 1, msg: this._t.unquotedTemplate.replace('{opener}', value[1]), severity: 'warning' });
+      }
+    });
+
     // Check HA automations specific: missing alias
     const hasAutomation = lines.some(l => /^- (id:|alias:)/.test(l.trim()));
     if (hasAutomation) {
@@ -3775,13 +3791,13 @@ class HAYamlChecker extends HTMLElement {
     });
 
     // ── Check for include directives ──────────────────────────────────
-    const includePattern = /(!include(?:_dir)?(?:_merge_)?(?:named|list)?\s+)([^\s#]+)/;
+    const includePattern = /(!include(?:_dir)?(?:_merge_)?(?:named|list)?\s+)("[^"]*"|'[^']*'|[^\s#]+)/;
     lines.forEach((line, i) => {
       const match = line.match(includePattern);
       if (match) {
         warnings.push({
           line: i + 1,
-          msg: this._t.includeFile.replace('{directive}', match[1].trim()).replace('{file}', match[2]),
+          msg: this._t.includeFile.replace('{directive}', match[1].trim()).replace('{file}', match[2].replace(/^(['"])(.*)\1$/, '$2')),
           severity: 'info'
         });
       }
@@ -4345,6 +4361,7 @@ ${_RESPONSIVE_CONTROL_CSS}
             <div class="file-info">
               <div class="file-path">${this._esc(f.path)}${f.critical ? '<span class="badge critical">' + this._t.critical + '</span>' : ''}</div>
               <div class="file-desc">${this._esc(this._fileDescription(f))}</div>
+              ${f.reason && (f.status === 'skipped' || f.reason === 'invalid_encoding') ? `<div class="file-desc file-reason" data-file-reason="${this._esc(f.reason)}">${this._esc(this._fileStatusReason(f))}</div>` : ''}
             </div>
             <span class="file-status-icon" title="${this._esc(this._fileStatusReason(f))}">${f.status === 'pass' ? '✅' : f.status === 'fail' ? '❌' : f.status === 'skipped' ? '➖' : '❓'} ${this._esc(this._fileStatusLabel(f.status))}${f.status === 'fail' && Number.isInteger(f.line) ? ` ${f.line}${Number.isInteger(f.column) ? `:${f.column}` : ''}` : ''}</span>
           </div>
@@ -4512,7 +4529,9 @@ ${_RESPONSIVE_CONTROL_CSS}
               `).join('')}
             </div>
           ` : ''}
-          ${this._pasteErrors && !errors.length && !warnings.length && this._pasteValue ? `<div class="note-box">ℹ️ ${this._lang === 'pl' ? 'Brak uwag heurystycznych.' : 'No heuristic warnings detected.'}</div>` : ''}
+          ${this._pasteErrors && !errors.length && !warnings.length && this._pasteValue && syntax?.status !== 'checking' ? (['valid', 'invalid'].includes(syntax?.status)
+            ? `<div class="note-box">ℹ️ ${this._lang === 'pl' ? 'Brak uwag heurystycznych.' : 'No heuristic warnings detected.'}</div>`
+            : `<div class="note-box" data-nothing-verified>ℹ️ ${this._lang === 'pl' ? 'Nic nie zweryfikowano: składni nie sprawdził parser HA, a własne reguły karty nie mogą potwierdzić, że YAML jest poprawny.' : 'Nothing was verified: the HA parser did not check the syntax, and the card\'s own rules cannot confirm that the YAML is valid.'}</div>`) : ''}
           </div>
         </div>
       </div>
@@ -4521,12 +4540,14 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   _renderTemplateTester() {
     const r = this._templateResult;
+    const admin = this._hass?.user?.is_admin === true;
+    const adminHint = this._lang === 'pl' ? 'Wykonanie szablonu wymaga konta administratora.' : 'Running a template requires an administrator account.';
     return `
       <div class="tab-pane active" data-tab="template-tester">
         <div class="info-box">
           <span class="info-icon">🧪</span>
           <div>${this._t.templateTesterInfo}</div>
-        </div>
+        </div>${!admin ? '\n        <div class="info-box" role="status" data-admin-only>' + adminHint + '</div>' : ''}
         <div style="display:flex;flex-direction:column;gap:12px;">
           <div>
             <div class="paste-label" style="margin-bottom:6px;">${this._t.jinja2Template}</div>
@@ -4547,7 +4568,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           ` : ''}
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
-            <button class="btn btn-primary" id="btn-template" aria-label="${this._t.executeTemplate || 'Execute template'}">▶️ ${this._t.executeTemplate}</button>
+            <button class="btn btn-primary" id="btn-template"${admin ? '' : ' disabled title="' + this._esc(adminHint) + '"'} aria-label="${this._t.executeTemplate || 'Execute template'}">▶️ ${this._t.executeTemplate}</button>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${[
                 ['{{ states("sun.sun") }}', '☀️ ' + this._t.exampleSun],
