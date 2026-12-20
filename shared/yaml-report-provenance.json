@@ -7,7 +7,7 @@
     "shared/ha-tools-ui.js": {
       "sourceSha256": "029c06206e55abad9aa09dfcf65bb13027ec24ce6a0bfacc45a938891b27254e",
       "runtimeSha256": "96ecfe3ddf6f8eddaaf06c51ba9b5f9059e46d2dfdf132359579c1730e90e140",
-      "origin": "/Volumes/Samsung_SSD/dev/repos/ha-config-auditor/shared/ha-tools-ui.js",
+      "origin": "ha-config-auditor/shared/ha-tools-ui.js",
       "transform": "strip Node-only footer"
     },
     "shared/ha-tools-export.js": {

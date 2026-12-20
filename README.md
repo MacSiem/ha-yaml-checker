@@ -323,6 +323,7 @@ panel_custom:
     url_path: ha-yaml-checker
     js_url: /local/community/ha-yaml-checker/ha-yaml-checker.js
     embed_iframe: false
+    require_admin: true
     config: {}
 ```
 
