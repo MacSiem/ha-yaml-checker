@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>YAML Checker marketing harness</title>
+<style>
+  html, body { margin: 0; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body.light { background: #f4f5f7; color-scheme: light; }
+  body.light ha-yaml-checker { --card-background-color: #ffffff; --primary-background-color: #f4f5f7; --primary-text-color: #1f2328; --secondary-text-color: #5f6670; }
+  body.dark { background: #111318; color-scheme: dark; }
+  body.dark ha-yaml-checker { --card-background-color: #1c1e26; --primary-background-color: #111318; --primary-text-color: #e6e8ee; --secondary-text-color: #9aa1ad; }
+  ha-yaml-checker { display: block; }
+</style>
+</head>
+<body>
+<script>
+  const params = new URLSearchParams(location.search);
+  const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
+  document.body.className = theme;
+  try {
+    localStorage.clear();
+    localStorage.setItem('ha-intro-dismissed-ha-yaml-checker', '1');
+    localStorage.setItem('ha-yaml-checker-support-dismissed', '1');
+    localStorage.setItem('ha-yaml-checker-card-copy-notice-v2-dismissed', '1');
+  } catch (e) {}
+</script>
+<ha-yaml-checker id="card"></ha-yaml-checker>
+<script src="../../../ha-yaml-checker.js"></script>
+<script>
+(function () {
+  const width = Number(params.get('width') || 480);
+  const tab = params.get('tab') || 'config-check';
+  const card = document.getElementById('card');
+  card.style.width = width + 'px';
+  const now = Date.now(), M = 60000, H = 3600000;
+  const iso = ago => new Date(now - ago).toISOString();
+  const st = (entity_id, state, attributes, ago) => ({ entity_id, state: String(state), attributes: attributes || {}, last_changed: iso(ago || H), last_updated: iso(ago || H), context: { id: 'x' } });
+  const states = {};
+  const add = (id, state, attrs) => { states[id] = st(id, state, attrs); };
+
+  const automations = {
+    'automation.hallway_lights_at_night': { id: '1701', alias: 'Hallway lights at night', description: 'Dim hallway light on motion after sunset',
+      triggers: [{ trigger: 'state', entity_id: 'binary_sensor.hallway_motion', to: 'on' }], conditions: [{ condition: 'state', entity_id: 'sun.sun', state: 'below_horizon' }],
+      actions: [{ action: 'light.turn_on', target: { entity_id: 'light.hallway_ceiling' }, data: { brightness_pct: 30 } }] },
+    'automation.morning_blinds': { id: '1702', alias: 'Morning blinds', description: 'Open bedroom blinds at 7:00 on workdays',
+      triggers: [{ trigger: 'time', at: '07:00:00' }], conditions: [{ condition: 'state', entity_id: 'binary_sensor.workday', state: 'on' }],
+      actions: [{ action: 'cover.open_cover', target: { entity_id: 'cover.bedroom_blinds' } }] },
+    'automation.garage_door_left_open': { id: '1703', alias: 'Garage door left open', description: 'Notify when the garage door is open for 15 minutes',
+      triggers: [{ trigger: 'state', entity_id: 'binary_sensor.garage_door', to: 'on', for: '00:15:00' }],
+      actions: [{ action: 'notify.mobile_app_pixel_8', data: { message: 'Garage door is still open' } }] },
+    'automation.kitchen_leak_alert': { id: '1704', alias: 'Kitchen leak alert', description: 'Close the water valve on leak',
+      triggers: [{ trigger: 'state', entity_id: 'binary_sensor.kitchen_leak', to: 'on' }],
+      actions: [{ action: 'valve.close_valve', target: { entity_id: 'valve.main_water' } }] },
+    'automation.sunset_garden_lights': { id: '1705', alias: 'Sunset garden lights',
+      triggers: [{ trigger: 'sun', event: 'sunset', offset: '-00:15:00' }],
+      actions: [{ action: 'switch.turn_on', target: { entity_id: 'switch.garden_lights' } }] },
+    'automation.movie_mode': { id: '1706', alias: 'Movie mode', description: 'Dim the living room when the TV starts playing',
+      triggers: [{ trigger: 'state', entity_id: 'media_player.living_room_tv', to: 'playing' }],
+      actions: [{ action: 'scene.turn_on', target: { entity_id: 'scene.movie_night' } }, { action: 'light.turn_off', target: { entity_id: 'light.living_room_lamp_old' } }] },
+    'automation.vacuum_when_away': { id: '1707', alias: 'Vacuum when away',
+      triggers: [{ trigger: 'state', entity_id: 'group.family', to: 'not_home', for: '00:10:00' }],
+      actions: [{ action: 'vacuum.start', target: { entity_id: 'vacuum.roborock_s8' } }] },
+    'automation.bedtime_scene': { id: '1708', alias: 'Bedtime scene', description: 'Lights off and doors locked at 23:30',
+      triggers: [{ trigger: 'time', at: '23:30:00' }],
+      actions: [{ action: 'script.turn_on', target: { entity_id: 'script.good_night' } }, { action: 'lock.lock', target: { entity_id: 'lock.front_door' } }] },
+    'automation.heating_schedule': { id: '1709', alias: 'Heating schedule', description: 'Night setback for the bedroom radiator',
+      triggers: [{ trigger: 'time', at: '22:00:00' }],
+      actions: [{ action: 'climate.set_temperature', target: { entity_id: 'climate.bedroom' }, data: { temperature: 18 } }] },
+  };
+  Object.entries(automations).forEach(([id, a]) => add(id, 'on', { friendly_name: a.alias, id: a.id, last_triggered: iso(5 * H) }));
+  add('script.good_night', 'off', { friendly_name: 'Good night' });
+  add('script.leave_home', 'off', { friendly_name: 'Leave home' });
+  add('binary_sensor.hallway_motion', 'off', { friendly_name: 'Hallway Motion', device_class: 'motion' });
+  add('binary_sensor.workday', 'on', { friendly_name: 'Workday' });
+  add('binary_sensor.garage_door', 'off', { friendly_name: 'Garage Door', device_class: 'garage_door' });
+  add('binary_sensor.kitchen_leak', 'off', { friendly_name: 'Kitchen Leak', device_class: 'moisture' });
+  add('sun.sun', 'below_horizon', { friendly_name: 'Sun', elevation: -12.4 });
+  add('light.hallway_ceiling', 'off', { friendly_name: 'Hallway Ceiling' });
+  add('light.living_room_lamp', 'on', { friendly_name: 'Living Room Lamp' });
+  add('light.kitchen_spots', 'off', { friendly_name: 'Kitchen Spots' });
+  add('cover.bedroom_blinds', 'closed', { friendly_name: 'Bedroom Blinds' });
+  add('valve.main_water', 'open', { friendly_name: 'Main Water Valve' });
+  add('switch.garden_lights', 'unavailable', { friendly_name: 'Garden Lights' });
+  add('media_player.living_room_tv', 'off', { friendly_name: 'Living Room TV' });
+  add('media_player.sonos_one', 'idle', { friendly_name: 'Sonos One' });
+  add('vacuum.roborock_s8', 'docked', { friendly_name: 'Roborock S8' });
+  add('lock.front_door', 'locked', { friendly_name: 'Front Door' });
+  add('climate.bedroom', 'heat', { friendly_name: 'Bedroom Thermostat' });
+  add('sensor.garage_temperature', 'unavailable', { friendly_name: 'Garage Temperature', unit_of_measurement: '°C' });
+  add('sensor.office_co2', 'unknown', { friendly_name: 'Office CO2', unit_of_measurement: 'ppm' });
+  add('sensor.living_room_temperature', '21.6', { friendly_name: 'Living Room Temperature', unit_of_measurement: '°C' });
+  add('sensor.outdoor_temperature', '4.6', { friendly_name: 'Outdoor Temperature', unit_of_measurement: '°C' });
+  add('person.alex', 'home', { friendly_name: 'Alex' });
+  // The rest of the home: per-room climate, power and battery sensors.
+  ['Living Room','Kitchen','Hallway','Bedroom','Office','Garage','Bathroom','Kids Room'].forEach(room => {
+    const k = room.toLowerCase().replace(/ /g, '_');
+    add('sensor.' + k + '_humidity', String(40 + room.length), { friendly_name: room + ' Humidity', unit_of_measurement: '%' });
+    add('sensor.' + k + '_illuminance', String(12 * room.length), { friendly_name: room + ' Illuminance', unit_of_measurement: 'lx' });
+    add('light.' + k + '_ceiling', 'off', { friendly_name: room + ' Ceiling' });
+    add('binary_sensor.' + k + '_motion', 'off', { friendly_name: room + ' Motion', device_class: 'motion' });
+    add('sensor.' + k + '_motion_battery', String(55 + room.length * 3), { friendly_name: room + ' Motion Battery', unit_of_measurement: '%', device_class: 'battery' });
+  });
+  ['Washing Machine','Dishwasher','Fridge','Heat Pump','Server Rack','Coffee Machine'].forEach(name => {
+    const k = name.toLowerCase().replace(/ /g, '_');
+    add('switch.' + k + '_plug', 'on', { friendly_name: name + ' Plug' });
+    add('sensor.' + k + '_power', String(8 * name.length), { friendly_name: name + ' Power', unit_of_measurement: 'W' });
+    add('sensor.' + k + '_energy', String((name.length * 1.7).toFixed(1)), { friendly_name: name + ' Energy', unit_of_measurement: 'kWh' });
+  });
+  add('zone.home', '1', { friendly_name: 'Home' });
+
+  const scanFiles = {
+    schema: 'ha-yaml-file-scan-v2', scope: 'include_graph',
+    files: [
+      { file: 'configuration.yaml', status: 'pass' },
+      { file: 'automations.yaml', status: 'pass' },
+      { file: 'scripts.yaml', status: 'pass' },
+      { file: 'scenes.yaml', status: 'pass' },
+      { file: 'packages/heating.yaml', status: 'fail', line: 23, column: 7 },
+      { file: 'packages/notifications.yaml', status: 'pass' },
+      { file: 'packages/vacuum.yaml', status: 'pass' },
+      { file: 'packages/garden.yaml', status: 'pass' },
+      { file: 'sensors/energy.yaml', status: 'pass' },
+      { file: 'sensors/weather.yaml', status: 'pass' },
+      { file: 'templates/presence.yaml', status: 'pass' },
+      { file: 'dashboards/wall_tablet.yaml', status: 'pass' },
+      { file: 'secrets.yaml', status: 'skipped', reason: 'secret_file' },
+    ],
+    include_problems: [{ file: 'configuration.yaml', line: 31, column: 13, reason: 'missing', tag: '!include', target: 'customize.yaml' }],
+    include_notes: [{ file: 'configuration.yaml', line: 34, column: 18, reason: 'empty_directory', tag: '!include_dir_merge_list', target: 'blueprints_local/' }],
+    not_covered: { files: 0, outside_include_graph: 2, include_references: 14 },
+  };
+  const connection = { connected: true, addEventListener: () => {}, removeEventListener: () => {}, subscribeEvents: async () => () => {}, subscribeMessage: async () => () => {} };
+  const hass = {
+    language: 'en', selectedLanguage: 'en',
+    locale: { language: 'en', number_format: 'language', time_format: '24', date_format: 'language', time_zone: 'server' },
+    themes: { darkMode: theme === 'dark', themes: {} },
+    config: { version: '2026.12.1', time_zone: 'Europe/London', location_name: 'Home', components: ['ha_yaml_checker', 'automation', 'script', 'history', 'recorder', 'mqtt', 'zha', 'template', 'sun'] },
+    user: { id: 'u1', name: 'Alex', is_admin: true, is_owner: true, is_active: true },
+    states, entities: {}, devices: {}, areas: {}, services: {}, connection,
+    callWS: async (msg) => {
+      switch (msg.type) {
+        case 'automation/config': return { config: automations[msg.entity_id] };
+        case 'config/entity_registry/list': return new Array(96).fill(0);
+        case 'config/device_registry/list': return new Array(41).fill(0);
+        case 'config/area_registry/list': return new Array(9).fill(0);
+        case 'system_log/list': return [
+          { level: 'ERROR', message: ['Error setting up entry Roborock'] }, { level: 'ERROR', message: ['Template variable warning'] },
+          { level: 'WARNING', message: ['a'] }, { level: 'WARNING', message: ['b'] }, { level: 'WARNING', message: ['c'] }, { level: 'WARNING', message: ['d'] }, { level: 'WARNING', message: ['e'] } ];
+        case 'ha_yaml_checker/scan_files': return scanFiles;
+        case 'ha_yaml_checker/check_syntax': return { schema: 'ha-yaml-syntax-v1', status: 'invalid', line: 9, column: 21, reason: 'syntax_error' };
+        default: console.warn('unmocked WS', msg.type); return {};
+      }
+    },
+    callApi: async (method, path) => {
+      if (path === 'config') return { version: '2026.12.1', config_dir: '/config', components: new Array(143).fill('x'), unit_system: { length_unit: 'km' } };
+      if (path === 'config/core/check_config') return { result: 'invalid',
+        errors: "Invalid config for 'template' at sensors/energy.yaml, line 18: 'unit_of_measurment' is an invalid option for 'template', check: sensor->0->unit_of_measurment\nInvalid config for 'automation' at automations.yaml, line 142: required key 'triggers' not provided",
+        warnings: "Platform error 'sensor' from integration 'openweathermap' - Integration 'openweathermap' not found." };
+      if (path === 'template') return '21.6 °C inside, 4.6 °C outside';
+      return {};
+    },
+    callService: async () => ({}),
+  };
+  card.setConfig({ type: 'custom:ha-yaml-checker', title: 'YAML Checker', default_tab: tab });
+  card.hass = hass;
+  window.__paste = () => {
+    const ta = card.shadowRoot.getElementById('yaml-input');
+    ta.value = [
+      'automation:',
+      '  - alias: Turn on movie mode',
+      '    triggers:',
+      '      - trigger: state',
+      '        entity_id: media_player.living_room_tv',
+      '        to: playing',
+      '    actions:',
+      '      - action: light.turn_on',
+      '        target: entity_id: light.living_room_lamp',
+      '        data:',
+      '         brightness_pct: 20 ',
+      '      - action: scene.turn_on',
+      "        target: {{ 'scene.movie_night' }}",
+    ].join('\n');
+    card.shadowRoot.getElementById('btn-validate').click();
+  };
+  window.__template = () => {
+    const ta = card.shadowRoot.getElementById('template-input');
+    ta.value = "{{ states('sensor.living_room_temperature') }} °C inside, {{ states('sensor.outdoor_temperature') }} °C outside";
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    card.shadowRoot.getElementById('btn-template').click();
+  };
+})();
+</script>
+</body>
+</html>

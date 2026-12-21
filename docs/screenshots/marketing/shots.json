@@ -1,0 +1,77 @@
+{
+ "root": "/private/tmp/claude-501/s/313991504018/scratchpad/shots/render/ha-yaml-checker-v5.4.3",
+ "out": "/Volumes/Samsung_SSD/dev/repos/ha-yaml-checker-shots-20261221/docs/screenshots/marketing",
+ "dpr": 2,
+ "forbid": [
+  "QA ",
+  "QA_",
+  "Synthetic",
+  "synthetic",
+  "Demo",
+  "Test ",
+  "Lorem",
+  "qa_"
+ ],
+ "shots": [
+  {
+   "file": "01-files-light.png",
+   "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=file-scanner&width=560",
+   "width": 560,
+   "selector": "ha-yaml-checker",
+   "wait": 2000,
+   "actions": [
+    {
+     "click": "ha-yaml-checker >>> #btn-scan",
+     "after": 1200
+    }
+   ],
+   "maxHeight": 960
+  },
+  {
+   "file": "02-config-check-light.png",
+   "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=config-check&width=560",
+   "width": 560,
+   "selector": "ha-yaml-checker",
+   "wait": 2000,
+   "actions": [
+    {
+     "click": "ha-yaml-checker >>> #btn-check",
+     "after": 1200
+    }
+   ],
+   "maxHeight": 4000
+  },
+  {
+   "file": "03-paste-dark.png",
+   "url": "/docs/screenshots/marketing/harness.html?theme=dark&tab=paste-validate&width=560",
+   "width": 560,
+   "selector": "ha-yaml-checker",
+   "wait": 2000,
+   "actions": [
+    {
+     "eval": "(()=>{window.__paste();})()",
+     "after": 1200
+    },
+    {
+     "eval": "(()=>{const t=document.getElementById('card').shadowRoot.getElementById('yaml-input');t.style.height=(t.scrollHeight+4)+'px';})()",
+     "after": 300
+    }
+   ],
+   "maxHeight": 4000
+  },
+  {
+   "file": "04-entities-light.png",
+   "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=entity-validator&width=560",
+   "width": 560,
+   "selector": "ha-yaml-checker",
+   "wait": 2000,
+   "actions": [
+    {
+     "click": "ha-yaml-checker >>> #btn-entity",
+     "after": 1500
+    }
+   ],
+   "maxHeight": 4000
+  }
+ ]
+}
