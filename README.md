@@ -2,6 +2,16 @@
 
 ![YAML Checker — find YAML problems before a restart](banner.png)
 
+
+<!-- marketing-gallery -->
+<p align="center">
+  <a href="docs/screenshots/marketing/showcase-01.jpg"><img src="docs/screenshots/marketing/showcase-01-800.jpg" alt="Check every YAML file" width="400"></a>
+  <a href="docs/screenshots/marketing/showcase-02.jpg"><img src="docs/screenshots/marketing/showcase-02-800.jpg" alt="Configuration check" width="400"></a><br>
+  <a href="docs/screenshots/marketing/showcase-03.jpg"><img src="docs/screenshots/marketing/showcase-03-800.jpg" alt="Paste and validate" width="400"></a>
+  <a href="docs/screenshots/marketing/showcase-04.jpg"><img src="docs/screenshots/marketing/showcase-04-800.jpg" alt="Broken references, found" width="400"></a>
+</p>
+<!-- /marketing-gallery -->
+
 Inspect Home Assistant configuration from a Lovelace card — run HA's own
 config check, find possible broken references in readable automations,
 review system inventory, lint pasted YAML, and test Jinja2 templates.
