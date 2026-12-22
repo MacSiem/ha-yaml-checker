@@ -85,7 +85,7 @@ async def test_new_errors_notify_once_and_disappear_when_fixed(hass, scanner):
     shown = _shown(hass)
     assert shown is not None, "on out of the box"
     assert shown["title"] == "YAML Checker: syntax error in 2 files"
-    assert "automations.yaml, line 12" in shown["message"] and "scripts.yaml, line 4" in shown["message"]
+    assert "automations.yaml" not in shown["message"] and "scripts.yaml" not in shown["message"]
     assert "[YAML Checker](/yaml-checker)" in shown["message"] and "**Files**" in shown["message"]
     assert len(phone) == 1 and phone[0].data["message"] == shown["message"]
 
@@ -126,7 +126,7 @@ async def test_fewer_files_rewrite_the_notification_quietly(hass, scanner):
     await _scan(hass, entry)
     shown = _shown(hass)
     assert shown["title"] == "YAML Checker: syntax error in 2 files"
-    assert "scenes.yaml" not in shown["message"] and "scripts.yaml, line 4" in shown["message"]
+    assert "in 2 files" in shown["message"]
     assert len(phone) == 1, "fewer errors are not sent to phones"
     # The same files again: the notification is not written again.
     created = shown["created_at"]
@@ -199,12 +199,12 @@ async def test_polish_text_and_long_lists(hass, scanner):
     await _setup(hass, scanner)
     shown = _shown(hass)
     assert shown["title"] == "YAML Checker: błąd składni w 7 plikach"
-    assert "packages/p1.yaml, wiersz 1" in shown["message"] and "packages/p6.yaml" not in shown["message"]
-    assert "i 2 więcej" in shown["message"] and "**Pliki**" in shown["message"]
+    assert "w 7 plikach" in shown["message"] and "packages/" not in shown["message"]
+    assert "**Pliki**" in shown["message"]
     title, _ = yaml_notifications.texts([_fail("a.yaml")], "pl")
     assert title == "YAML Checker: błąd składni w 1 pliku"
     _, message = yaml_notifications.texts([_fail("a.yaml")], "en", panel=False)
-    assert "- a.yaml\n" in message and "YAML Checker card" in message
+    assert "a.yaml" not in message and "YAML Checker card" in message
 
 
 async def test_missing_and_failing_notify_services_are_skipped(hass, scanner, caplog):
@@ -294,7 +294,7 @@ async def test_repairs_for_unreadable_configuration_and_refused_includes(hass, s
     await _scan(hass, entry)
     assert registry.async_get_issue(DOMAIN, yaml_coordinator.ISSUE_CONFIG_UNREADABLE) is None
     issue = registry.async_get_issue(DOMAIN, yaml_coordinator.ISSUE_INCLUDE_PROBLEM)
-    assert issue.translation_placeholders == {"count": "2", "location": "configuration.yaml:9"}
+    assert issue.translation_placeholders == {"count": "2"}
 
     # A missing include target is a warning in the card, not something the repair asks for.
     scanner.result = _result(problems=[
@@ -319,7 +319,7 @@ def test_every_repair_explains_the_cause_and_what_to_do():
             cause, _, action = text["description"].partition("\n\n")
             assert len(cause) > 80 and action.startswith(todo), (language, issue_id)
             assert "disappears by itself" in action or "zniknie sama" in action, (language, issue_id)
-        assert "{count}" in issues["include_problem"]["description"] and "{location}" in issues["include_problem"]["description"]
+        assert "{count}" in issues["include_problem"]["description"]
 
 
 async def test_last_scan_is_kept_across_a_restart(hass, scanner, hass_storage):

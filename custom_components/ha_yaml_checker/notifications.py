@@ -4,8 +4,8 @@ After every file scan (at start-up, from the card, the button, the action or
 the daily scan) YAML Checker compares the files with a YAML syntax error with
 the previous scan. When a file has a new error it creates one Home Assistant
 notification (always the same id, so there is never more than one) with the
-count, the first files and lines and where to look. It disappears by itself
-when a scan finds no syntax errors. The files already announced are kept in a
+number of files and where an administrator sees which ones. It disappears by
+itself when a scan finds no syntax errors. The files already announced are kept in a
 small Store, so a restart does not announce the same errors again. When some
 files are correct again and none is new, the notification still shown is
 rewritten quietly with the files that remain (also the one shown before a
@@ -13,8 +13,11 @@ reload); phones get nothing.
 
 Optionally the same text goes to notify services an administrator chose in
 the integration options; a service that no longer exists is skipped with a
-warning and a failing one never stops the others. Only config-relative file
-names and line numbers are sent, never file contents.
+warning and a failing one never stops the others.
+
+Every user, household members included, sees Home Assistant notifications, so
+the text carries a count only: no file names, lines or file contents. Those
+stay in the administrator-only panel, card tab, action and diagnostics.
 """
 from __future__ import annotations
 
@@ -35,34 +38,29 @@ TEST_NOTIFICATION_ID = f"{DOMAIN}_notification_test"
 STORE_KEY = f"{DOMAIN}.notifications"
 STORE_VERSION = 1
 ROOT_FILE = "configuration.yaml"
-LISTED = 5
 # notify.send_message needs a notify entity; persistent_notification is sent anyway.
 NOT_A_PHONE = {"send_message", "persistent_notification"}
 
 TEXT = {
     "en": {
         "title": "YAML Checker: syntax error in {files}",
-        "intro": "The file scan found a YAML syntax error in {files}:",
-        "line": "{file}, line {line}",
-        "more": "and {count} more",
-        "where_panel": "Open [YAML Checker](/{panel}) → **Files** to see each error,",
-        "where_card": "Open the YAML Checker card → **Files** to see each error,",
-        "action": ("correct the file and scan again. Until then Home Assistant may not load these files at the "
-                   "next restart or reload. This notification disappears by itself when a scan finds no syntax errors."),
+        "intro": "The file scan found a YAML syntax error in {files}.",
+        "where_panel": "Administrators can see the file names and lines in [YAML Checker](/{panel}) → **Files**.",
+        "where_card": "Administrators can see the file names and lines in the YAML Checker card → **Files**.",
+        "action": ("Until the errors are corrected, Home Assistant may not load these files at the next restart or "
+                   "reload. This notification disappears by itself when a scan finds no syntax errors."),
         "test_title": "YAML Checker: test notification",
         "test": ("Notifications work. This is where YAML Checker reports a new YAML syntax error found by a "
                  "file scan."),
     },
     "pl": {
         "title": "YAML Checker: błąd składni w {files}",
-        "intro": "Skan plików znalazł błąd składni YAML w {files}:",
-        "line": "{file}, wiersz {line}",
-        "more": "i {count} więcej",
-        "where_panel": "Otwórz [YAML Checker](/{panel}) → **Pliki**, żeby zobaczyć każdy błąd,",
-        "where_card": "Otwórz kartę YAML Checker → **Pliki**, żeby zobaczyć każdy błąd,",
-        "action": ("popraw plik i uruchom skan ponownie. Do tego czasu Home Assistant może nie wczytać tych plików "
-                   "przy następnym uruchomieniu albo przeładowaniu. To powiadomienie zniknie samo, gdy skan nie "
-                   "znajdzie błędów składni."),
+        "intro": "Skan plików znalazł błąd składni YAML w {files}.",
+        "where_panel": "Administrator zobaczy nazwy plików i numery wierszy w [YAML Checker](/{panel}) → **Pliki**.",
+        "where_card": "Administrator zobaczy nazwy plików i numery wierszy w karcie YAML Checker → **Pliki**.",
+        "action": ("Dopóki błędy nie zostaną poprawione, Home Assistant może nie wczytać tych plików przy następnym "
+                   "uruchomieniu albo przeładowaniu. To powiadomienie zniknie samo, gdy skan nie znajdzie błędów "
+                   "składni."),
         "test_title": "YAML Checker: powiadomienie testowe",
         "test": ("Powiadomienia działają. Tak YAML Checker zgłosi nowy błąd składni YAML znaleziony przez skan "
                  "plików."),
@@ -116,17 +114,11 @@ def failures(result: dict[str, Any] | None) -> list[dict[str, Any]] | None:
 
 
 def texts(failing: list[dict[str, Any]], lang: str, *, panel: bool = True) -> tuple[str, str]:
+    """Title and message with the number of failing files only, never their names or lines."""
     words = TEXT[lang]
-    files = sorted({row["file"] for row in failing})
-    count = _files(len(files), lang)
-    lines = []
-    for row in failing[:LISTED]:
-        line = row.get("line")
-        lines.append("- " + (words["line"].format(file=row["file"], line=line) if isinstance(line, int) else row["file"]))
-    if len(failing) > LISTED:
-        lines.append("- " + words["more"].format(count=len(failing) - LISTED))
+    count = _files(len({row["file"] for row in failing}), lang)
     where = words["where_panel"].format(panel=PANEL_URL_PATH) if panel else words["where_card"]
-    message = "\n".join([words["intro"].format(files=count), *lines, "", f"{where} {words['action']}"])
+    message = "\n".join([words["intro"].format(files=count), "", f"{where} {words['action']}"])
     return words["title"].format(files=count), message
 
 

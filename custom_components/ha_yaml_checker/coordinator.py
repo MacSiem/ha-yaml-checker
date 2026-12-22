@@ -109,12 +109,6 @@ def summarize(result: dict[str, Any] | None, max_issues: int = DEFAULT_MAX_ISSUE
     }
 
 
-def _location(item: dict[str, Any]) -> str:
-    file = item.get("file") if isinstance(item.get("file"), str) else "?"
-    line = item.get("line")
-    return f"{file}:{line}" if isinstance(line, int) and not isinstance(line, bool) else file
-
-
 @callback
 def async_update_repairs(hass: HomeAssistant, result: dict[str, Any] | None, failures: bool, incomplete: bool) -> None:
     """Create or remove the repairs for one finished scan."""
@@ -138,7 +132,8 @@ def async_update_repairs(hass: HomeAssistant, result: dict[str, Any] | None, fai
     if refused:
         ir.async_create_issue(hass, DOMAIN, ISSUE_INCLUDE_PROBLEM, is_fixable=False,
             severity=ir.IssueSeverity.WARNING, translation_key=ISSUE_INCLUDE_PROBLEM,
-            translation_placeholders={"count": str(len(refused)), "location": _location(refused[0])})
+            # Repairs are listed to every user: a count only, never the file or line.
+            translation_placeholders={"count": str(len(refused))})
     elif root is not None and root.get("status") == "pass":
         ir.async_delete_issue(hass, DOMAIN, ISSUE_INCLUDE_PROBLEM)
 

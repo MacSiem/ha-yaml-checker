@@ -22,7 +22,7 @@
         "data_description": {
           "allow_user_paste_check": "Sprawdzany jest tylko wklejony tekst. Skan plików i panel pozostają dostępne administratorom.",
           "daily_scan": "Uruchamia skan plików tylko do odczytu raz dziennie o 03:17 czasu lokalnego. Domyślnie wyłączone.",
-          "notify_errors": "Gdy skan znajdzie błąd składni w pliku, który wcześniej go nie miał, jedno powiadomienie Home Assistant wymieni pliki i wiersze. Zniknie samo, gdy błędów już nie będzie. Domyślnie włączone.",
+          "notify_errors": "Gdy skan znajdzie błąd składni w pliku, który wcześniej go nie miał, jedno powiadomienie Home Assistant poda liczbę plików z błędem; które to pliki, administrator zobaczy w YAML Checker. Zniknie samo, gdy błędów już nie będzie. Domyślnie włączone.",
           "notify_services": "Opcjonalne. Usługi, których już nie ma, są pomijane z ostrzeżeniem w logu.",
           "send_test_notification": "Wysyła jedną wiadomość testową do powiadomień Home Assistant i do usług wybranych powyżej."
         }
@@ -66,7 +66,7 @@
     },
     "include_problem": {
       "title": "Nie można podążyć za !include",
-      "description": "Odwołania !include w konfiguracji ({count}) wskazują plik, który dołącza sam siebie (pętla), albo ścieżkę poza katalogiem konfiguracji lub przez dowiązanie symboliczne. Pierwsze jest w {location}. Home Assistant nie wczytuje takich odwołań, więc tej części konfiguracji brakuje.\n\nCo zrobić: otwórz plik w tym wierszu, wskaż plik wewnątrz katalogu konfiguracji (ścieżka względna, np. `packages/swiatla.yaml`, nie dowiązanie) i usuń pętlę, potem uruchom skan ponownie. Ta naprawa zniknie sama, gdy za każdym !include da się podążyć."
+      "description": "Odwołania !include w konfiguracji ({count}) wskazują plik, który dołącza sam siebie (pętla), albo ścieżkę poza katalogiem konfiguracji lub przez dowiązanie symboliczne. Home Assistant nie wczytuje takich odwołań, więc tej części konfiguracji brakuje.\n\nCo zrobić: administrator zobaczy każdy plik i wiersz w YAML Checker → **Pliki**. Otwórz plik w tym wierszu, wskaż plik wewnątrz katalogu konfiguracji (ścieżka względna, np. `packages/swiatla.yaml`, nie dowiązanie) i usuń pętlę, potem uruchom skan ponownie. Ta naprawa zniknie sama, gdy za każdym !include da się podążyć."
     }
   },
   "services": {
