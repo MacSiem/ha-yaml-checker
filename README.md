@@ -21,7 +21,7 @@ configuration includes.
 
 [![Version](https://img.shields.io/github/v/release/MacSiem/ha-yaml-checker)](https://github.com/MacSiem/ha-yaml-checker/releases) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Current version: **5.4.3**. Requires Home Assistant 2025.2 or later. Version 5.4.3 tells you about new YAML syntax errors without an automation (see [Notifications](#notifications)) and every repair says what to do. Version 5.4.2 needs nothing from you when you update: a Dashboard (card-only) install keeps working and updating, and with the integration next to it the card loads from one copy by itself (see [Nothing to do when you update](#nothing-to-do-when-you-update)). Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)), scan warning and file count sensors, and a file scan that follows `!include` and packages from `configuration.yaml` and says exactly what it covers (see [What the file scan covers](#what-the-file-scan-covers)).
+Current version: **5.4.4**. Requires Home Assistant 2025.2 or later. Version 5.4.4 keeps file names and line numbers out of notifications and Repairs, which household members can also see. Version 5.4.3 tells you about new YAML syntax errors without an automation (see [Notifications](#notifications)) and every repair says what to do. Version 5.4.2 needs nothing from you when you update: a Dashboard (card-only) install keeps working and updating, and with the integration next to it the card loads from one copy by itself (see [Nothing to do when you update](#nothing-to-do-when-you-update)). Version 5.4.0 added small card sizes for dashboards (see [Card sizes](#card-sizes)), scan warning and file count sensors, and a file scan that follows `!include` and packages from `configuration.yaml` and says exactly what it covers (see [What the file scan covers](#what-the-file-scan-covers)).
 
 ## How it works
 
@@ -147,7 +147,7 @@ sidebar panel.
 - **YAML-managed resources** are never edited. The integration adds the card as
   a frontend module only when your resources do not list a copy that can load.
   To list the integration's copy yourself, use
-  `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.3` with `type: module`.
+  `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.4` with `type: module`.
 - Removing or disabling the integration hands the card back to the Dashboard
   entry, if it is still installed.
 
@@ -207,7 +207,7 @@ sensory, wyniki małych rozmiarów karty i panel boczny.
 - **Zasoby zarządzane w YAML** nie są edytowane. Integracja dodaje kartę jako
   moduł frontendu tylko wtedy, gdy zasoby nie wskazują działającej kopii.
   Kopię integracji możesz wpisać sam:
-  `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.3` z `type: module`.
+  `/ha_yaml_checker/ha-yaml-checker.js?v=5.4.4` z `type: module`.
 - Usunięcie albo wyłączenie integracji oddaje kartę wpisowi Dashboard, jeśli
   jest zainstalowany.
 
@@ -442,8 +442,8 @@ Out of the box the integration tells you when a file scan finds a **new** YAML
 syntax error, with no automation to write. After any scan (at start-up, from
 the card, the **Check** button, the action or the daily scan) it compares the
 files with a syntax error with the previous scan. When a file has a new error,
-one Home Assistant notification lists how many files have an error, the first
-files and lines and where to look (YAML Checker → **Files**). There is never
+one Home Assistant notification says how many files have an error and where an
+administrator sees which ones (YAML Checker → **Files**). There is never
 more than one, the same errors are not announced again (also after a restart),
 and it disappears by itself when a scan finds no syntax errors.
 
@@ -456,8 +456,9 @@ In Settings → Devices & services → YAML Checker → **Configure**:
 - **Send a test notification after saving** – sends one test message. The same
   test is the administrator-only action `ha_yaml_checker.send_test_notification`.
 
-The notification contains file names relative to the configuration folder and
-line numbers, never file contents or secrets. Only the names of files already
+Everyone who uses Home Assistant sees its notifications, so the notification
+(also the copy sent to notify services) contains only the number of files, never
+file names, line numbers or file contents. Only the names of files already
 announced are stored, so that a restart does not repeat them.
 
 ### Repairs
@@ -528,6 +529,6 @@ MIT, see [LICENSE](LICENSE).
 
 The card can validate pasted YAML and, with the integration, request allowed server-side configuration checks. YAML may contain credentials and private entity identifiers. Do not paste secrets into public issues; share a small synthetic example. A syntax result does not prove that every dependency or referenced entity is valid.
 
-The integration stores two small files under `.storage`: the counts and time of the last scan, and the names of the files already announced in a notification. Notifications contain config-relative file names and line numbers only; they go to Home Assistant notifications and only to the notify services an administrator chose. Removing the integration deletes both files.
+The integration stores two small files under `.storage`: the counts and time of the last scan, and the names of the files already announced in a notification. Notifications contain only the number of files with a syntax error; they go to Home Assistant notifications and only to the notify services an administrator chose. Removing the integration deletes both files.
 
 See [SECURITY.md](SECURITY.md) for safe vulnerability reporting and [NOTICE](NOTICE) for licensing notices.

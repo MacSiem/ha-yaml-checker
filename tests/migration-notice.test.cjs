@@ -4,7 +4,7 @@
 // card shows no migration, card-only or double-load notice to anyone, links to
 // no README steps and writes no notice keys. The full card shows the last file
 // scan from the integration's entities; a narrow sidebar panel gets Home
-// Assistant's toolbar; card layout 1.0.3 is inlined once.
+// Assistant's toolbar; card layout 1.0.4 is inlined once.
 // Synthetic hass only; no live HA.
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
@@ -16,8 +16,8 @@ const { JSDOM } = require('jsdom');
 const ROOT = path.join(__dirname, '..');
 const SOURCES = ['ha-yaml-checker.js', 'custom_components/ha_yaml_checker/www/ha-yaml-checker.js'];
 const read = file => readFileSync(path.join(ROOT, file), 'utf8');
-// 5.4.3: d057bff plus the name title of the button/tile variants (ha-tools-shared 1.0.4).
-const LAYOUT_SHA = '45e4c96468c05c4225e7baae58ec27b3c5b5a34ce98ee563c569f4849acfed14';
+// 5.4.4: ha-tools-shared e2128b9 (card layout 1.0.4).
+const LAYOUT_SHA = 'd20f816edec8c73720bcc5c4726f1997be417d1387d1d00f165248f4156010bd';
 const CARD_ONLY = ['lovelace', 'frontend'];
 const WITH_INTEGRATION = ['lovelace', 'frontend', 'ha_yaml_checker'];
 const ADMIN = { id: 'qa-admin', is_admin: true, name: 'Admin' };
@@ -237,17 +237,17 @@ test('show_title: false (the full-card window) hides only the card\'s own title'
 });
 
 for (const source of SOURCES) {
-  test(`${source}: card layout 1.0.3 is inlined once with its provenance and no second VERSION`, () => {
+  test(`${source}: card layout 1.0.4 is inlined once with its provenance and no second VERSION`, () => {
     const code = read(source);
     assert.equal(createHash('sha256').update(read('shared/ha-tools-card-layout.js')).digest('hex'), LAYOUT_SHA);
     const provenance = JSON.parse(read('shared/yaml-report-provenance.json')).files['shared/ha-tools-card-layout.js'];
     assert.equal(provenance.sourceSha256, LAYOUT_SHA);
-    assert.equal(provenance.version, '1.0.3');
-    assert.equal(provenance.origin, 'ha-tools-shared/shared/ha-tools-card-layout.js@d057bff4627a1e2321688135ea217b82d40c451b');
-    assert.ok(code.includes(`// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.3 SHA256 ${LAYOUT_SHA}\n// HA_CARD_LAYOUT_START\n`));
+    assert.equal(provenance.version, '1.0.4');
+    assert.equal(provenance.origin, 'ha-tools-shared/shared/ha-tools-card-layout.js@e2128b95b2b1b5905cd1e68f476358367ed7eaf7');
+    assert.ok(code.includes(`// Provenance: ha-tools-shared shared/ha-tools-card-layout.js 1.0.4 SHA256 ${LAYOUT_SHA}\n// HA_CARD_LAYOUT_START\n`));
     assert.equal(code.split('function createCardLayoutV1(').length, 2);
     assert.equal(code.split('// HA_CARD_LAYOUT_START').length, 2);
-    assert.match(code, /const LAYOUT_VERSION = '1\.0\.3';/);
+    assert.match(code, /const LAYOUT_VERSION = '1\.0\.4';/);
     assert.equal(code.match(/\bconst VERSION\s*=/g), null, 'frontend publish checks read a version constant named VERSION');
     assert.equal(code.split('// HA_PANEL_TOOLBAR_START').length, 2);
   });

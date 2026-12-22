@@ -2,7 +2,7 @@
 
 DOMAIN = "ha_yaml_checker"
 NAME = "YAML Checker"
-VERSION = "5.4.3"
+VERSION = "5.4.4"
 
 CARD_FILENAME = "ha-yaml-checker.js"
 CARD_ELEMENT = "ha-yaml-checker"

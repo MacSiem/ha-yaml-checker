@@ -1,3 +1,12 @@
+## 5.4.4 (2026-12-22)
+
+- Privacy: the notification about syntax errors no longer shows file names or line numbers, because household members can read it too. It says how many files have an error; administrators see which ones in YAML Checker → **Files**. The same applies to the message sent to your phone.
+- Privacy: the Repairs entry about an `!include` that cannot be followed no longer shows the file and line.
+- While YAML Checker is not loaded, the card now says so in English or Polish.
+- Fixed: if YAML Checker failed to start, it could leave its sidebar entry, card or entities behind. It now cleans up, so **Reload** can start it again.
+- Small card sizes: warning and error cards now have a tinted background, like other HA Tools cards.
+- Compact card: it has the same height for every user, and a line that is cut off shows in full when you hover over it.
+
 ## 5.4.3 (2026-12-18)
 
 - The card copy notice is back, but only where it helps: administrators with the integration installed see it while this card is loaded from a copy outside the integration (for example the HACS Dashboard download). It links to *Which copy of the card loads* in the README and closes with the × in its corner; closing it is remembered in that browser. Household members, card-only installs and the integration's own copy never show it.
