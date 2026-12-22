@@ -6,6 +6,7 @@
 - Fixed: if YAML Checker failed to start, it could leave its sidebar entry, card or entities behind. It now cleans up, so **Reload** can start it again.
 - Small card sizes: warning and error cards now have a tinted background, like other HA Tools cards.
 - Compact card: it has the same height for every user, and a line that is cut off shows in full when you hover over it.
+- Light theme: labels such as "Warning", "Error" and "Info" and the error counts are darker, so they are easy to read.
 
 ## 5.4.3 (2026-12-18)
 

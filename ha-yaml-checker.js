@@ -1360,8 +1360,8 @@ const YC_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-f
 .hat-l-line .hat-l-secondary.yc-parts::before{content:none}
 .yc-part{flex:0 0 auto;max-inline-size:100%;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hat-l-line .yc-part::before,.yc-part+.yc-part::before{content:"·";padding-inline:.35em}
-.yc-part[data-kind=error]{color:var(--error-color);font-weight:600}
-.yc-part[data-kind=warn]{color:var(--warning-color);font-weight:600}
+.yc-part[data-kind=error]{color:color-mix(in srgb,var(--error-color) 70%,var(--primary-text-color));font-weight:600}
+.yc-part[data-kind=warn]{color:color-mix(in srgb,var(--warning-color) 45%,var(--primary-text-color));font-weight:600}
 .yc-v-short{display:none;align-items:center;gap:2px;font-weight:600;color:var(--hat-l-state);--mdc-icon-size:16px}
 .hat-l[data-state=idle] .yc-v-short{color:var(--primary-text-color)}
 .yc-v-short ha-icon{display:none;color:var(--hat-l-state)}
@@ -4827,6 +4827,11 @@ ${_RESPONSIVE_CONTROL_CSS}
         --success: var(--bento-success);
         --warning: var(--bento-warning);
         --error: var(--bento-error);
+        /* Text needs 4.5:1 on the light tints; the fills and borders keep the bright colours. */
+        --primary-text: #1d4ed8;
+        --success-text: #047857;
+        --warning-text: #92400e;
+        --error-text: #b91c1c;
         --bg: var(--bento-card);
         --text: var(--bento-text);
         --text-secondary: var(--bento-text-secondary);
@@ -4834,16 +4839,17 @@ ${_RESPONSIVE_CONTROL_CSS}
         --radius: var(--bento-radius-sm);
         display: block;
       }
+      :host(.bento-dark) { --primary-text: #a5b4fc; --success-text: var(--bento-success); --warning-text: var(--bento-warning); --error-text: var(--bento-error); }
       .card { background: var(--bg); border-radius: var(--radius); overflow: visible; font-family: 'Inter', -apple-system, sans-serif; color: var(--text); }
       .card-header { display: flex; align-items: center; gap: 10px; padding: 16px 20px 12px; border-bottom: 1px solid var(--border); }
       .card-title-icon { font-size: 22px; }
       .card-header h2 { margin: 0; font-size: 16px; font-weight: 700; flex: 1 1 8rem; min-width: 0; overflow-wrap: break-word; }
-      .version-badge { white-space: nowrap; flex: 0 0 auto; font-size: 11px; background: rgba(59,130,246,0.1); color: var(--primary); border: 1px solid rgba(59,130,246,0.3); border-radius: 20px; padding: 2px 8px; font-weight: 600; }
+      .version-badge { white-space: nowrap; flex: 0 0 auto; font-size: 11px; background: rgba(59,130,246,0.1); color: var(--primary-text); border: 1px solid rgba(59,130,246,0.3); border-radius: 20px; padding: 2px 8px; font-weight: 600; }
       .tabs { display: flex; gap: 0; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
       .tabs::-webkit-scrollbar { display: none; }
       .tab-btn { flex: 1; min-width: fit-content; padding: 10px 10px; border: none; background: none; cursor: pointer; font-size: 11px; font-weight: 600; color: var(--text-secondary); border-bottom: 2px solid transparent; transition: all 0.2s; white-space: nowrap; }
       .tab-btn:hover { color: var(--text); background: rgba(0,0,0,0.03); }
-      .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+      .tab-btn.active { color: var(--primary-text); border-bottom-color: var(--primary); }
       .tab-pane { padding: 16px 20px; }
       .paste-wrap { display: flex; flex-direction: column; gap: 12px; }
       .paste-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
@@ -4883,13 +4889,13 @@ ${_RESPONSIVE_CONTROL_CSS}
       .issue-icon { flex-shrink: 0; font-size: 14px; margin-top: 1px; }
       .issue-item > div { flex: 1 1 0; min-width: 0; overflow-wrap: break-word; }
       .issue-item strong { overflow-wrap: anywhere; }
-      .all-good { text-align: center; padding: 20px; font-size: 15px; color: var(--success); font-weight: 600; }
+      .all-good { text-align: center; padding: 20px; font-size: 15px; color: var(--success-text); font-weight: 600; }
       .error-box { padding: 10px 14px; background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.25); border-radius: 8px; font-size: 12px; margin-top: 10px; }
       .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 16px; }
       .stat-card { background: rgba(59,130,246,0.05); border: 1px solid rgba(59,130,246,0.15); border-radius: 10px; padding: 12px; text-align: center; }
       .stat-card.stat-error { background: rgba(239,68,68,0.05); border-color: rgba(239,68,68,0.25); }
-      .stat-value { font-size: 22px; font-weight: 700; color: var(--primary); }
-      .stat-value.error-val { color: var(--error); }
+      .stat-value { font-size: 22px; font-weight: 700; color: var(--primary-text); }
+      .stat-value.error-val { color: var(--error-text); }
       .stat-label { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
       .empty-hint { text-align: center; color: var(--text-secondary); font-size: 13px; padding: 20px; }
       .file-list-header { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.05em; }
@@ -4902,9 +4908,9 @@ ${_RESPONSIVE_CONTROL_CSS}
       .file-desc { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
       .file-status-icon { font-size: 14px; flex: 0 0 auto; white-space: nowrap; }
       .badge { display: inline-block; white-space: nowrap; flex: 0 0 auto; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 10px; margin-left: 6px; vertical-align: middle; }
-      .badge.critical,.badge.error { background: rgba(239,68,68,0.15); color: var(--error); }
-      .badge.warning { background: rgba(245,158,11,0.15); color: var(--warning); }
-      .badge.info { background: rgba(59,130,246,0.15); color: var(--primary); }
+      .badge.critical,.badge.error { background: rgba(239,68,68,0.15); color: var(--error-text); }
+      .badge.warning { background: rgba(245,158,11,0.15); color: var(--warning-text); }
+      .badge.info { background: rgba(59,130,246,0.15); color: var(--primary-text); }
       .issue-category { margin-bottom: 20px; }
       .issue-category h3 { font-size: 14px; font-weight: 700; margin: 0 0 10px 0; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
       .common-item { margin-bottom: 10px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }

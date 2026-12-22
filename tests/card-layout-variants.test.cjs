@@ -154,6 +154,13 @@ test('legacy full card renders byte for byte like 5.3.0 without variant', async 
     const info = '\n      .result-header.info { background: color-mix(in srgb, var(--primary-color, #03a9f4) 8%, transparent); border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 25%, transparent); }';
     assert.equal(item.html.split(info).length, 2, `${name}: one hint-only header rule`);
     item.html = item.html.replace(info, '');
+    // 5.4.4 (named exception): readable status text, see v544-contrast.test.cjs.
+    const tokens = item.html.match(/        \/\* Text needs 4\.5:1 [^\n]*\n(?:        --(?:primary|success|warning|error)-text: #[0-9a-f]{6};\n){4}/g) || [];
+    const dark = item.html.match(/      :host\(\.bento-dark\) \{ --primary-text: [^\n]*\}\n/g) || [];
+    assert.deepEqual([tokens.length, dark.length], [1, 1], `${name}: one set of text colours`);
+    item.html = item.html.replace(tokens[0], '').replace(dark[0], '');
+    assert.equal(item.html.match(/color: var\(--(?:primary|success|warning|error)-text\)/g).length, 8, `${name}: eight text rules`);
+    item.html = item.html.replace(/color: var\(--(primary|success|warning|error)-text\)/g, 'color: var(--$1)');
     const badge = `<span class="version-badge">v${version}</span>`;
     assert.equal(item.html.split(badge).length, 2, `${name}: one version badge`);
     assert.equal(item.html.replace(badge, '<span class="version-badge">v5.3.0</span>'), golden.style + golden.cases[name].body, name);
