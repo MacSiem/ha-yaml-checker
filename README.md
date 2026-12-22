@@ -424,7 +424,7 @@ actions:
       - condition: template
         value_template: "{{ scan.errors > 0 }}"
     then:
-      - action: notify.notify
+      - action: notify.mobile_app_admin_phone
         data:
           title: YAML Checker
           message: >-
@@ -434,7 +434,9 @@ actions:
             {%- endfor %}
 ```
 
-Replace `notify.notify` with your own notification action.
+Replace `notify.mobile_app_admin_phone` with the notification action of an
+administrator's phone: this message contains file names and line numbers, and
+`notify.notify` may also reach other members of the household.
 
 ### Notifications
 

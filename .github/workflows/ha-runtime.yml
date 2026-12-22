@@ -35,7 +35,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install Home Assistant test harness
         run: |
-          pip install "${{ matrix.package }}==${{ matrix.harness }}"
+          pip install "${{ matrix.package }}==${{ matrix.harness }}" "habluetooth<10"
           python - <<'PYVER'
           from homeassistant.const import __version__
           assert __version__ == '${{ matrix.core }}', __version__
