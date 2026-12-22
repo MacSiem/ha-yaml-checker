@@ -104,7 +104,7 @@ async def test_commands_reject_unloaded_integration(hass, hass_ws_client, comman
     await client.send_json(request)
     response = await client.receive_json()
     assert response["success"] is False
-    assert response["error"]["code"] == "unavailable"
+    assert response["error"]["code"] == "not_loaded"
 
 
 @pytest.mark.parametrize("boundary", ["unload", "admin_loss"])
@@ -134,7 +134,7 @@ async def test_pending_file_scan_respects_authority_boundary(
         resume.set()
         response = await client.receive_json()
         assert response["success"] is False
-        assert response["error"]["code"] == ("unavailable" if boundary == "unload" else "unauthorized")
+        assert response["error"]["code"] == ("not_loaded" if boundary == "unload" else "unauthorized")
         assert "Synthetic pending result" not in repr(response)
     finally:
         resume.set()

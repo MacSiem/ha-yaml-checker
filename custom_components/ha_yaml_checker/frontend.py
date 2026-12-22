@@ -171,7 +171,7 @@ def new_receipt(own_url: str = CARD_URL) -> dict:
     """What one runtime of the integration added and follows."""
     return {"own_url": own_url, "extra_url": None, "card_url": own_url, "panel": None,
             "panel_snapshot": None, "lock": asyncio.Lock(), "closed": False, "pending": None,
-            "unsubscribe": [], "result": None}
+            "unsubscribe": [], "result": None, "created_resource": None}
 
 
 async def async_reconcile_card(hass: HomeAssistant, receipt: dict) -> str:
@@ -264,7 +264,8 @@ async def _async_reconcile_storage(hass: HomeAssistant, receipt: dict, resources
         receipt["card_url"] = own_url
         return "foreign_resource"
     if keep is None:
-        await resources.async_create_item({"res_type": "module", "url": target})
+        created = await resources.async_create_item({"res_type": "module", "url": target})
+        receipt["created_resource"] = created["id"]
     elif keep["url"] != target:
         # In place: the resource keeps its ID, so dashboards never lose the card.
         await resources.async_update_item(keep["id"], {"res_type": "module", "url": target})
@@ -379,9 +380,29 @@ async def async_register(hass: HomeAssistant, show_panel: bool) -> dict:
                 receipt["panel"] = hass.data[frontend.DATA_PANELS].get(PANEL_URL_PATH)
                 receipt["panel_snapshot"] = deepcopy(receipt["panel"].to_response())
     except BaseException:
-        await async_unregister(hass, receipt)
+        await async_discard(hass, receipt)
         raise
     return receipt
+
+
+async def async_discard(hass: HomeAssistant, receipt: dict | None) -> None:
+    """Undo a failed setup: unregister, and delete the resource this attempt added.
+
+    Resources that were there before stay.
+    """
+    if not receipt:
+        return
+    try:
+        await async_unregister(hass, receipt)
+        item_id = receipt.get("created_resource")
+        resources, _ = _lovelace_resources(hass)
+        if item_id and resources is not None and any(
+                item.get("id") == item_id and _path(item.get("url", "")) in MANAGED_PATHS
+                for item in resources.async_items()):
+            await resources.async_delete_item(item_id)
+        receipt["created_resource"] = None
+    except Exception:  # noqa: BLE001 - the setup error is the one to report
+        _LOGGER.warning("YAML Checker cleanup after a failed setup was incomplete", exc_info=True)
 
 
 async def async_unregister(hass: HomeAssistant, receipt: dict | None) -> None:

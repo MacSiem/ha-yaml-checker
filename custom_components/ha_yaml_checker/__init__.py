@@ -24,7 +24,6 @@ _LOGGER = logging.getLogger(__name__)
 # removed on start-up after an update instead of staying in Repairs.
 _RETIRED_ISSUES = ("legacy_card_resource",)
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-DATA_WS = f"{DOMAIN}_ws_registered"
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.BUTTON]
 
 
@@ -54,6 +53,7 @@ def _delete_retired_issues(hass: HomeAssistant) -> None:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     _delete_retired_issues(hass)
     services.async_setup_services(hass)
+    websocket_api.async_register(hass)
     return True
 
 
@@ -66,26 +66,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) 
     runtime.coordinator = ScanCoordinator(hass, Store(hass, LAST_SCAN_STORE_VERSION, LAST_SCAN_STORE_KEY),
                                           runtime.notifier.async_evaluate)
     await runtime.coordinator.async_restore()
-    if not hass.data.get(DATA_WS):
-        websocket_api.async_register(hass)
-        hass.data[DATA_WS] = True
     runtime.frontend_receipt = await frontend.async_register(hass, show_panel)
     try:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        # Subscribed last: after a failed setup Home Assistant 2025.2 does not
+        # run async_on_unload callbacks, so nothing below may be able to fail.
+        if entry.options.get(CONF_DAILY_SCAN, DEFAULT_DAILY_SCAN):
+            coordinator = runtime.coordinator
+
+            async def _async_daily_scan(_now) -> None:
+                await coordinator.async_scan()
+
+            hour, minute, second = DAILY_SCAN_TIME
+            entry.async_on_unload(async_track_time_change(
+                hass, _async_daily_scan, hour=hour, minute=minute, second=second))
+        entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     except BaseException:
-        await frontend.async_unregister(hass, runtime.frontend_receipt)
+        # Undo only what this attempt created; stored data stays.
+        runtime.coordinator.stop()
+        await _async_unload_forwarded_platforms(hass, entry)
+        await frontend.async_discard(hass, runtime.frontend_receipt)
+        runtime.frontend_receipt = None
         raise
-    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
-    if entry.options.get(CONF_DAILY_SCAN, DEFAULT_DAILY_SCAN):
-        coordinator = runtime.coordinator
-
-        async def _async_daily_scan(_now) -> None:
-            await coordinator.async_scan()
-
-        hour, minute, second = DAILY_SCAN_TIME
-        entry.async_on_unload(async_track_time_change(hass, _async_daily_scan, hour=hour, minute=minute, second=second))
     hass.async_create_task(runtime.coordinator.async_scan())
     return True
+
+
+async def _async_unload_forwarded_platforms(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) -> None:
+    """Unload platforms one by one: some may never have been set up."""
+    for platform in PLATFORMS:
+        try:
+            await hass.config_entries.async_unload_platforms(entry, [platform])
+        except ValueError:  # "Config entry was never loaded" on older cores
+            _LOGGER.debug("Platform %s was not loaded", platform)
+        except Exception:  # noqa: BLE001 - the setup error is the one to report
+            _LOGGER.warning("YAML Checker cleanup after a failed setup was incomplete", exc_info=True)
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) -> None:

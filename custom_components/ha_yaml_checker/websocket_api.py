@@ -15,14 +15,18 @@ from .syntax import check_syntax, scan_files
 
 
 def _available(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any], *, paste: bool = False) -> bool:
-    """Authorize against the current loaded entry and current user on every call."""
-    entry = next((entry for entry in hass.config_entries.async_entries(DOMAIN)
-                  if entry.state is ConfigEntryState.LOADED), None)
-    if entry is None:
-        connection.send_error(msg["id"], "unavailable", "YAML Checker is not loaded")
-        return False
-    if not connection.user.is_admin and not (paste and entry.options.get(CONF_ALLOW_USER_PASTE_CHECK, False)):
+    """Authorize the current user first, then require a loaded entry, on every call."""
+    entries = hass.config_entries.async_entries(DOMAIN)
+    entry = next((item for item in entries if item.state is ConfigEntryState.LOADED), None)
+    # The paste option is kept on the entry also while it is not loaded.
+    configured = entry or next(iter(entries), None)
+    if not connection.user.is_admin and not (
+            paste and configured is not None and configured.options.get(CONF_ALLOW_USER_PASTE_CHECK, False)):
         connection.send_error(msg["id"], "unauthorized", "Administrator access required")
+        return False
+    if entry is None:
+        connection.send_error(msg["id"], "not_loaded", "YAML Checker is not loaded",
+                              translation_key="not_loaded", translation_domain=DOMAIN)
         return False
     return True
 
