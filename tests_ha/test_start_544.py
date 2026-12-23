@@ -14,8 +14,8 @@ except ImportError:
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 
-async def test_the_first_scan_waits_for_the_start(hass: HomeAssistant) -> None:
-    Path(hass.config.config_dir, "configuration.yaml").write_text("a: 1\n")
+async def test_the_first_scan_waits_for_the_start(hass: HomeAssistant, config_folder: Path) -> None:
+    (config_folder / "configuration.yaml").write_text("a: 1\n")
     hass.set_state(CoreState.starting)
     entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)
@@ -28,8 +28,8 @@ async def test_the_first_scan_waits_for_the_start(hass: HomeAssistant) -> None:
     assert entry.runtime_data.coordinator.last_checked is not None
 
 
-async def test_after_a_reload_it_scans_at_once(hass: HomeAssistant) -> None:
-    Path(hass.config.config_dir, "configuration.yaml").write_text("a: 1\n")
+async def test_after_a_reload_it_scans_at_once(hass: HomeAssistant, config_folder: Path) -> None:
+    (config_folder / "configuration.yaml").write_text("a: 1\n")
     entry = MockConfigEntry(domain=DOMAIN, data={})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)

@@ -15,6 +15,7 @@ from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryDisabler, ConfigEntryState
 from homeassistant.core import CoreState
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.storage import get_internal_store_manager
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -627,7 +628,7 @@ async def test_a_file_put_back_while_home_assistant_runs_is_read(hass, tmp_path)
     folder.mkdir()
     hass.config.config_dir = str(tmp_path)
     plain, ours = (kind(hass, 1, nt.STORE_KEY) for kind in (integration.Store, integration.ConfirmedStore))
-    await plain._manager.async_initialize()
+    await get_internal_store_manager(hass).async_initialize()
     assert await ours.async_load() is None
     data = {"version": 1, "notified": ["a.yaml"], "dismissed": ["a.yaml"]}
     path = folder / nt.STORE_KEY

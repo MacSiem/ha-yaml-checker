@@ -120,8 +120,8 @@ def test_without_libyaml_both_use_the_python_parser(config: Path, monkeypatch: p
     assert {name for name, content in REFUSED.items() if verdicts(config, content) != (False, "fail")} == set()
 
 
-async def test_a_list_that_was_not_established_reaches_the_sensor_and_the_restart(hass) -> None:
-    folder = Path(hass.config.config_dir)
+async def test_a_list_that_was_not_established_reaches_the_sensor_and_the_restart(hass, config_folder) -> None:
+    folder = config_folder
     (folder / "configuration.yaml").write_text("a: !include b.yaml\nc: [\n")
     stored: list[dict] = []
 
