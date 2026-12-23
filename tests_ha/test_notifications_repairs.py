@@ -87,7 +87,9 @@ async def test_new_errors_notify_once_and_disappear_when_fixed(hass, scanner):
     assert shown["title"] == "YAML Checker: syntax error in 2 files"
     assert "automations.yaml" not in shown["message"] and "scripts.yaml" not in shown["message"]
     assert "[YAML Checker](/yaml-checker)" in shown["message"] and "**Files**" in shown["message"]
-    assert len(phone) == 1 and phone[0].data["message"] == shown["message"]
+    # Phones show text as it is: the same words without the Markdown.
+    assert len(phone) == 1 and phone[0].data["message"] == shown["message"].replace(
+        "[YAML Checker](/yaml-checker)", "YAML Checker").replace("**Files**", "Files")
 
     # The same errors again: nothing new, and a notification the person closed stays closed.
     persistent_notification.async_dismiss(hass, yaml_notifications.NOTIFICATION_ID)

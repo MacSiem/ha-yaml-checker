@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.const import Platform
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import async_get_platforms
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
@@ -114,8 +115,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) 
 
 
 async def _async_unload_forwarded_platforms(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) -> None:
-    """Unload platforms one by one: some may never have been set up."""
+    """Unload the platforms this attempt set up, one by one.
+
+    Asking for one that never was set up makes Home Assistant log a warning.
+    """
+    loaded = {platform.domain for platform in async_get_platforms(hass, DOMAIN)
+              if platform.config_entry is not None and platform.config_entry.entry_id == entry.entry_id}
     for platform in PLATFORMS:
+        if platform not in loaded:
+            continue
         try:
             await hass.config_entries.async_unload_platforms(entry, [platform])
         except ValueError:  # "Config entry was never loaded" on older cores

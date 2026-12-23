@@ -209,12 +209,12 @@ test('state colours: red only for syntax errors, amber for unchecked files, neut
     [{}, 'ok', 'No errors', ['6 files', 'checked 11:55'], 'mdi:file-check-outline', '0'],
     [{ errors: '1', problem: 'on' }, 'error', '1 error', ['6 files', 'checked 11:55'], 'mdi:file-alert-outline', '1'],
     // Warnings are files the scan could not check: amber, their own number, never added to errors.
-    [{ warnings: '2', problem: 'unknown' }, 'warn', 'No errors', ['2 warnings', '6 files', 'checked 11:55'], 'mdi:file-question-outline', '2'],
+    [{ warnings: '2', problem: 'unknown' }, 'warn', 'Partial check', ['2 warnings', '6 files', 'checked 11:55'], 'mdi:file-question-outline', '2'],
     [{ errors: '3', warnings: '2', problem: 'on' }, 'error', '3 errors', ['2 warnings', '6 files', 'checked 11:55'], 'mdi:file-alert-outline', '3'],
     // Green only when the whole include graph was checked: a partial check
     // without errors stays neutral and says how much was checked.
-    [{ notCovered: 2 }, 'idle', 'No errors', ['6 of 8 files', 'checked 11:55'], 'mdi:file-code-outline', '0'],
-    [{ notCovered: 2, warnings: '1', problem: 'unknown' }, 'warn', 'No errors', ['1 warning', '6 of 8 files', 'checked 11:55'], 'mdi:file-question-outline', '1'],
+    [{ notCovered: 2 }, 'idle', 'Partial check', ['6 of 8 files', 'checked 11:55'], 'mdi:file-code-outline', '?'],
+    [{ notCovered: 2, warnings: '1', problem: 'unknown' }, 'warn', 'Partial check', ['1 warning', '6 of 8 files', 'checked 11:55'], 'mdi:file-question-outline', '1'],
     // Unknown coverage (5.3 integration: top-level files only) is never green.
     [{ notCovered: null }, 'idle', 'No errors', ['6 top-level files', 'checked 11:55'], 'mdi:file-code-outline', '0'],
     [{ notCovered: 0, files: '59' }, 'ok', 'No errors', ['59 files', 'checked 11:55'], 'mdi:file-check-outline', '0'],
@@ -271,9 +271,9 @@ test('Polish summary wording, plural forms and spoken breakdown', async t => {
     [{ errors: '3', warnings: '2', problem: 'on' }, '3 błędy', ['2 ostrzeżenia', '6 plików', 'sprawdzono 11:55'], 'YAML Checker: 3 pliki z błędem składni YAML, 2 pliki bez sprawdzenia, sprawdzono 6 plików, sprawdzono 11:55'],
     [{ errors: '5', warnings: '5', problem: 'on', files: '22' }, '5 błędów', ['5 ostrzeżeń', '22 pliki', 'sprawdzono 11:55'], null],
     [{ notCovered: 0, files: '59' }, 'Bez błędów', ['59 plików', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 59 plików, sprawdzono 11:55'],
-    [{ notCovered: 5, files: '54' }, 'Bez błędów', ['54 z 59 plików', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 54 z 59 plików, sprawdzono 11:55'],
+    [{ notCovered: 5, files: '54' }, 'Niepełny skan', ['54 z 59 plików', 'sprawdzono 11:55'], 'YAML Checker: w sprawdzonych plikach nie ma błędów składni YAML, skan jest niepełny, sprawdzono 54 z 59 plików, sprawdzono 11:55'],
     [{ notCovered: 0, outside: 5, files: '54' }, 'Bez błędów', ['54 pliki', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 54 pliki, sprawdzono 11:55'],
-    [{ notCovered: 1, files: '0' }, 'Bez błędów', ['0 z 1 pliku', 'sprawdzono 11:55'], null],
+    [{ notCovered: 1, files: '0' }, 'Nie sprawdzono', ['0 z 1 pliku', 'sprawdzono 11:55'], null],
     [{ notCovered: null, files: '4' }, 'Bez błędów', ['4 pliki główne', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 4 pliki główne, bez plików dołączanych, sprawdzono 11:55'],
     [{ notCovered: null, files: '5' }, 'Bez błędów', ['5 plików głównych', 'sprawdzono 11:55'], null],
   ];

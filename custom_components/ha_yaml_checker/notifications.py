@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 import logging
+import re
 import time
 from typing import Any
 
@@ -148,11 +149,17 @@ async def async_deliver(hass, title: str, message: str, services: list[str], per
     return {"delivered": delivered, "skipped": skipped}
 
 
+def plain_text(message: str) -> str:
+    """For phones: the Markdown of a Home Assistant notification would be shown as it is."""
+    return re.sub(r"\*\*(.+?)\*\*", r"\1", re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", message))
+
+
 async def _async_call(hass, service: str, title: str, message: str) -> str | None:
     """None when the service took the message, otherwise what went wrong."""
     try:
         async with asyncio.timeout(SEND_TIMEOUT):
-            await hass.services.async_call("notify", service, {"title": title, "message": message}, blocking=True)
+            await hass.services.async_call("notify", service, {"title": title, "message": plain_text(message)},
+                                           blocking=True)
     except TimeoutError:
         return "no answer"
     except Exception as err:  # noqa: BLE001 - one phone must not stop the others
@@ -380,7 +387,7 @@ class ErrorNotifier:
     async def _warn_about_a_replaced_file(self) -> None:
         """What is known now is newer than a file put back meanwhile, but it is not replaced silently."""
         try:
-            on_disk = await self._store.async_load()
+            on_disk = await getattr(self._store, "async_on_disk", self._store.async_load)()
         except Exception:  # noqa: BLE001 - unreadable, damaged or written by a newer version
             _LOGGER.warning("YAML Checker: the notification memory on disk is unreadable; the current one replaces it")
             return

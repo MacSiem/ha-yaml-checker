@@ -268,9 +268,9 @@ Without `variant` the card is the full YAML Checker described above, exactly as 
 | `compact` | 12 columns, height to fit (min 2 rows) | Name, the number of errors, a summary line and the **Check now** action |
 | `full` | 12 columns | The full YAML Checker |
 
-The value is the number of files with a YAML syntax error in the last file scan. Files or includes the scan could not check (too large, unreadable, a missing include target, a path outside the configuration folder) are shown as separate warnings, for example `No errors · 1 warning · 57 of 59 files`, and are never added to the errors. The file count says how much of the configuration was checked: `59 files` when every file of the include graph was checked, `57 of 59 files` when some could not be followed (YAML files in the configuration folder that `configuration.yaml` never includes are not part of the configuration, because Home Assistant does not load them, so they are not in the count). The colour is red only for a syntax error, amber for warnings, green only when the whole include graph was checked without errors or warnings, and neutral otherwise: before the first scan, when part of the configuration was not checked, and with a 5.3 integration, which checked top-level files only (`4 top-level files`). On very narrow cards (3 columns) the YAML Checker icon in the state colour and the number are shown; the full breakdown is always in the tooltip and the screen reader label.
+The value is the number of files with a YAML syntax error in the last file scan. Files or includes the scan could not check (too large, unreadable, a missing include target, a path outside the configuration folder) are shown as separate warnings, for example `Partial check · 1 warning · 57 of 59 files`, and are never added to the errors. **No errors** is shown only when the scan has no warnings and nothing was left out; otherwise the card says **Partial check**, or **Not checked** when no file was read. The file count says how much of the configuration was checked: `59 files` when every file of the include graph was checked, `57 of 59 files` when some could not be followed (YAML files in the configuration folder that `configuration.yaml` never includes are not part of the configuration, because Home Assistant does not load them, so they are not in the count). The colour is red only for a syntax error, amber for warnings, green only when the whole include graph was checked without errors or warnings, and neutral otherwise: before the first scan, when part of the configuration was not checked, and with a 5.3 integration, which checked top-level files only (`4 top-level files`). On very narrow cards (3 columns) the YAML Checker icon in the state colour and the number are shown; the full breakdown is always in the tooltip and the screen reader label.
 
-The small sizes read the integration's sensors, so every household member sees them without any administrator request. Without the integration they show **Not set up**; when it is disabled, not loaded or its entities are disabled, they say so and what to do; before the first scan **Not checked yet**. **Check now** appears only for administrators. It asks for confirmation, then calls `ha_yaml_checker.scan`, which only reads YAML files inside the configuration folder (never `secrets.yaml`), and shows whether the scan worked.
+The small sizes read the integration's sensors, so every household member sees them without any administrator request. Without the integration they show **Not set up**; when it is disabled, not loaded or its entities are disabled, they say so and what to do; before the first scan **Not checked yet**; while Home Assistant starts they say that it is starting. **Check now** appears only for administrators. It asks for confirmation, then calls `ha_yaml_checker.scan`, which only reads YAML files inside the configuration folder (never `secrets.yaml`), and shows whether the scan worked.
 
 A small button next to bubble or Mushroom buttons:
 
@@ -463,7 +463,7 @@ In Settings → Devices & services → YAML Checker → **Configure**:
 
 Everyone who uses Home Assistant sees its notifications, so the notification
 (also the copy sent to notify services) contains only the number of files, never
-file names, line numbers or file contents. The integration stores the
+file names, line numbers or file contents. Phones get it as plain text. The integration stores the
 names of the files already announced, whether you closed the notification and
 which notify services still wait for a message. A message already sent is not sent
 again after a restart; if Home Assistant restarts while a message is on its way,
@@ -474,9 +474,9 @@ your phone may get it twice.
 Each repair says what went wrong and what to do, and disappears by itself when
 a scan finds the problem fixed:
 
-- **YAML syntax error in a configuration file** – open YAML Checker → Files,
+- **YAML syntax error** – open YAML Checker → Files,
   correct the file at the line shown and scan again.
-- **YAML Checker cannot read configuration.yaml** – the file is missing, a
+- **Cannot read configuration.yaml** – the file is missing, a
   symbolic link, too large, not UTF-8 or changed while it was read; nothing else
   can be checked until it can be read.
 - **An !include cannot be followed** – an include loop, or a path outside the
@@ -537,6 +537,6 @@ MIT, see [LICENSE](LICENSE).
 
 The card can validate pasted YAML and, with the integration, request allowed server-side configuration checks. YAML may contain credentials and private entity identifiers. Do not paste secrets into public issues; share a small synthetic example. A syntax result does not prove that every dependency or referenced entity is valid.
 
-The integration stores two small files under `.storage`: the counts and time of the last scan, and what was already announced (file names, whether you closed the notification, and the notify services still waiting for a message). Notifications contain only the number of files with a syntax error; they go to Home Assistant notifications and only to the notify services an administrator chose. Removing the integration deletes both files.
+The integration stores two small files under `.storage`: the counts and time of the last scan, and what was already announced (file names, whether you closed the notification, and the notify services still waiting for a message). A damaged or changed copy of the last scan is replaced by the next scan, with a warning in the log. Notifications contain only the number of files with a syntax error; they go to Home Assistant notifications and only to the notify services an administrator chose. Removing the integration deletes both files.
 
 See [SECURITY.md](SECURITY.md) for safe vulnerability reporting and [NOTICE](NOTICE) for licensing notices.

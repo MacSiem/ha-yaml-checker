@@ -57,11 +57,11 @@
   },
   "issues": {
     "yaml_syntax_error": {
-      "title": "YAML syntax error in a configuration file",
+      "title": "YAML syntax error",
       "description": "The last file scan found a YAML syntax error, for example a missing space after a colon, wrong indentation or a quote that is not closed. Home Assistant may not load that file at the next restart or reload.\n\nWhat to do: open YAML Checker → **Files** to see the file and line, correct it, save it and scan again (the **Check** button or the **Scan System** button in the card). This repair disappears by itself when a scan finds no syntax errors."
     },
     "config_unreadable": {
-      "title": "YAML Checker cannot read configuration.yaml",
+      "title": "Cannot read configuration.yaml",
       "description": "The file scan starts at `configuration.yaml` in the configuration folder, but could not read it: the file is missing, is a symbolic link or not a regular file, is too large, is not UTF-8 text or changed while it was read. Nothing else can be checked until it can be read.\n\nWhat to do: make sure `configuration.yaml` exists in the configuration folder as a normal text file (UTF-8, not a link) and that Home Assistant can read it, then scan again. This repair disappears by itself when the file can be read."
     },
     "include_problem": {

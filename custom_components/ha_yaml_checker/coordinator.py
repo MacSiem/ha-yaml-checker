@@ -182,6 +182,8 @@ class ScanCoordinator:
         self.files_not_covered: int | None = None
         self.outside_include_graph: int | None = None
         self._lock, self._save_lock = asyncio.Lock(), asyncio.Lock()
+        # The stored summary as last read or written by this run.
+        self._stored: Any = None
 
     async def async_scan(self, scanner=None, authorized=None) -> dict[str, Any]:
         async with self._lock:
@@ -222,7 +224,8 @@ class ScanCoordinator:
         if self._store is None or self.last_checked is not None:
             return
         try:
-            data = _clean_last_scan(await self._store.async_load())
+            self._stored = await self._store.async_load()
+            data = _clean_last_scan(self._stored)
         except Exception:  # noqa: BLE001 - an unreadable summary only means "not checked yet"
             _LOGGER.warning("YAML Checker: stored last scan unreadable; ignored")
             data = None
@@ -239,10 +242,23 @@ class ScanCoordinator:
         data = {"version": LAST_SCAN_STORE_VERSION, "last_checked": self.last_checked.isoformat(), "problem": self.problem}
         data.update({field: getattr(self, field) for field in _LAST_SCAN_FIELDS})
         async with self._save_lock:
+            await self._warn_about_a_replaced_file()
             try:
                 await self._store.async_save(data)
+                self._stored = data
             except Exception:  # noqa: BLE001 - the scan result stays valid in memory
                 _LOGGER.warning("YAML Checker: last scan could not be stored", exc_info=True)
+
+    async def _warn_about_a_replaced_file(self) -> None:
+        """The new scan is newer than a damaged or restored file, but it is not replaced silently."""
+        try:
+            on_disk = await getattr(self._store, "async_on_disk", self._store.async_load)()
+        except Exception:  # noqa: BLE001 - damaged or written by a newer version
+            _LOGGER.warning("YAML Checker: the stored last scan on disk is unreadable; the new one replaces it")
+            return
+        if on_disk is not None and on_disk != self._stored:
+            _LOGGER.warning("YAML Checker: the stored last scan on disk was changed outside YAML Checker; the new one "
+                            "replaces it")
 
     async def async_stop(self) -> None:
         """A running scan is dropped when it ends; a write already started finishes first."""

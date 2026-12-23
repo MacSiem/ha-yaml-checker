@@ -128,11 +128,11 @@ for (const [assetName, assetPath] of ASSETS) {
         const shown = card.shadowRoot.getElementById('paste-result').textContent;
         assert.match(shown, /YAML syntax not verified/);
         assert.match(shown, /Nothing was verified/);
-        assert.doesNotMatch(shown, /No heuristic warnings/);
+        assert.doesNotMatch(shown, /The simple rules of the card found nothing else/);
         card.hass = { ...card.hass, language: 'pl' };
         const polish = card.shadowRoot.getElementById('paste-result').textContent;
         assert.match(polish, /Nic nie zweryfikowano/);
-        assert.doesNotMatch(polish, /Brak uwag heurystycznych/);
+        assert.doesNotMatch(polish, /Proste reguły karty nie mają więcej uwag/);
       } finally { dom.window.close(); }
     });
   }
@@ -148,7 +148,7 @@ for (const [assetName, assetPath] of ASSETS) {
       await tick();
       const shown = card.shadowRoot.getElementById('paste-result').textContent;
       assert.match(shown, /YAML syntax valid/);
-      assert.match(shown, /No heuristic warnings detected/);
+      assert.match(shown, /The simple rules of the card found nothing else/);
       assert.doesNotMatch(shown, /Nothing was verified/);
     } finally { dom.window.close(); }
   });

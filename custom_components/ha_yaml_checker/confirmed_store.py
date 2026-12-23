@@ -33,6 +33,11 @@ class ConfirmedStore(Store):
     write error (for example a full disk) instead of raising it.
     """
 
+    async def async_on_disk(self) -> Any:
+        """What is stored now; raises for a damaged file, before Home Assistant would rename it."""
+        data = await self.hass.async_add_executor_job(_read_file, self.path, self.version)
+        return await super().async_load() if data is None else data
+
     async def async_load(self) -> Any:
         data = await super().async_load()
         if data is None:

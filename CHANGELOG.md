@@ -20,6 +20,14 @@
 - Compact card: it has the same height for every user, and a line that is cut off shows in full when you hover over it.
 - Light theme: labels such as "Warning", "Error" and "Info" and the error counts are darker, so they are easy to read. The active tab, notes and the small card sizes are easier to read in both themes.
 - Narrow cards: long entity names and the buttons of the Template tab wrap instead of running past the edge.
+- Fixed: a scan that did not check everything no longer reads **No errors**. The card says **Not checked** when no file was read, and **Partial check** when some were not (for example a missing `!include` file), with the number of warnings and files next to it.
+- The Entities tab shows no "broken references" count and no all-clear when not a single automation could be read. Household members read why file syntax and pasted YAML were not checked (an administrator is needed).
+- Fixed: while Home Assistant was starting, the card could say **Not checked yet** instead of **Home Assistant is starting**.
+- Fixed: one multi-line configuration error from Home Assistant was counted and listed as several errors.
+- The message sent to your phone is plain text, without Markdown marks and link addresses.
+- A damaged or changed file with the last scan is no longer replaced without a line in the log.
+- Fixed: Home Assistant logged three "Ignored unload request" warnings when YAML Checker failed to start.
+- Narrow screens: long entity names and paths wrap after `.`, `_` and `/`, labels keep whole words, and nothing hangs or touches the edge. Plainer texts, shorter Repairs titles, and the time of a check uses the same time zone as the last scan line.
 
 ## 5.4.3 (2026-12-18)
 
