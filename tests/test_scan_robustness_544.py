@@ -70,5 +70,30 @@ class ScanRobustness(unittest.TestCase):
         self.assertEqual(len(parsed), 21)
 
 
+    def errors(self, *before):
+        return MODULE.error_files(MODULE.scan_files(self.root), *before)
+
+    def test_a_known_error_behind_a_file_that_broke_is_not_corrected(self) -> None:
+        self.write("configuration.yaml", "homeassistant: !include packages.yaml\nx: !include old.yaml\n")
+        self.write("packages.yaml", "a: !include a.yaml\n")
+        self.write("a.yaml", "a: [1\n")
+        self.write("old.yaml", "b: [1\n")
+        known, held, blocked = self.errors()
+        self.assertEqual((known, held), ({"a.yaml", "old.yaml"}, set()))
+        self.write("packages.yaml", "a: [1\n")
+        self.assertEqual(self.errors(known, blocked)[:2], ({"packages.yaml", "old.yaml"}, {"a.yaml"}))
+        # old.yaml was broken before as well, so it is not why a.yaml is gone.
+        self.write("packages.yaml", "a: 1\n")
+        self.assertEqual(self.errors(known, blocked)[:2], ({"old.yaml"}, set()))
+
+    def test_a_known_error_in_a_folder_that_became_a_link_is_not_corrected(self) -> None:
+        self.write("configuration.yaml", "a: !include_dir_named packages\n")
+        self.write("packages/a.yaml", "a: [1\n")
+        known, _held, blocked = self.errors()
+        (self.root / "packages").rename(self.root / "real")
+        (self.root / "packages").symlink_to("real")
+        self.assertEqual(self.errors(known, blocked)[:2], (set(), {"packages/a.yaml"}))
+
+
 if __name__ == "__main__":
     unittest.main()

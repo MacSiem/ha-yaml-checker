@@ -15,12 +15,17 @@
 | Zamknięte przez użytkownika, potem skan, przeładowanie albo restart | ✔ nie wraca, bo nic nie wraca | nie wraca do końca problemu, także gdy błędów ubywa | SE `closed_by_the_user_stays_closed` |
 | Zamknięte w trakcie przeładowania | ✘ nierozróżniane | liczy się jako zamknięcie | SE `closed_during_a_reload` |
 | HA sprząta powiadomienia przy zatrzymaniu | ✘ nierozróżniane | nie jest zamknięciem | SE `home_assistant_stopping_is_not_the_user` |
-| Nowy plik z błędem po zamknięciu | ✔ nowe powiadomienie i telefon | bez zmian; zamknięcie jest kasowane | NR `new_errors_notify_once` |
+| Nowy plik z błędem po zamknięciu | ✔ nowe powiadomienie i telefon | bez zmian; gdy zostają tylko pliki zamknięte wcześniej, znika | NR `new_errors_notify_once`, SE `closed_by_the_user_stays_closed` |
 | Błędów ubyło | ✔ cicha zmiana tekstu | bez zmian | NR `fewer_files_rewrite` |
 | Błędy zniknęły | ✔ powiadomienie i wpis znikają | bez zmian, telefon czekający na wiadomość już jej nie dostaje | NR, SE `solved_before_the_phone_is_back` |
 | configuration.yaml nieczytelny | ✔ błędy „nieznane”: nic nie znika, osobny wpis w Problemach | bez zmian | NR `unreadable_configuration` |
 | Przeładowanie | ✔ tekst zostaje | bez zmian | NR `a_reload_corrects` |
-| Przeładowanie lub usunięcie w trakcie wysyłki albo zapisu | ✘ stary raport kończy się po usunięciu i odtwarza powiadomienie lub plik | wysyłka przerwana, stary raport nic nie pokazuje ani nie zapisuje; przerwany telefon dostaje wiadomość po przeładowaniu (możliwy duplikat, nigdy brak) | SE `unload_while_a_phone_hangs`, `a_late_report_after_removal` |
+| Przeładowanie w trakcie wysyłki | ✘ stary raport kończy się po przeładowaniu, nowy wysyła drugi raz | jedna wiadomość; wynik trwającej wysyłki przejmuje przeładowana integracja | SE `reload_while_a_message_is_on_its_way` |
+| Usunięcie w trakcie wysyłki albo zapisu | ✘ stary raport odtwarza powiadomienie lub plik | stary raport nic nie pokazuje ani nie zapisuje; usunięcie nie czeka na telefon | SE `unload_while_a_phone_hangs`, `a_late_report_after_removal` |
+| Nowy błąd w trakcie wysyłki | ✘ czeka w kolejce za telefonem | HA od razu, telefon dostaje nową wiadomość po zakończeniu poprzedniej | SE `new_error_while_a_message_is_on_its_way` |
+| Naprawa w trakcie wysyłki | ✘ powiadomienie HA czeka na telefony | znika od razu | SE `silent_phones_hold_up_neither` |
+| Plik z błędem chwilowo nieczytelny albo za błędem w configuration.yaml lub innym pliku z `!include` | ✘ liczy się jako naprawiony | powiadomienie i wpis zostają, zamknięte nie wraca, telefon milczy | SE `cannot_be_checked_is_not_corrected`, `behind_a_broken_configuration`, SY `behind_a_file_that_broke` |
+| Plik naprawiony, w konfiguracji zostaje inne ostrzeżenie | ✘ wpis „Błąd składni YAML” zostaje na stałe | znika, gdy pliki z błędem są poprawne albo wypadły z konfiguracji | SE `lasting_warning_does_not_keep_the_repair` |
 | Wyłączenie integracji | ✘ powiadomienie i wpisy zostają | znikają; ponowne włączenie pokazuje bez telefonu | SE `disabling_takes_everything_down` |
 | Wyłączenie wpisu, który się nie załadował | ✘ jw. (HA nie woła unload) | znikają | SE `disabling_an_entry_that_failed_to_load` |
 | Integracja wyłączona i restart HA | ✔ nic się nie pokazuje | bez zmian | wynika z HA (wpis nie startuje) |
@@ -29,9 +34,11 @@
 | Kanał wyłączony | ✔ powiadomienie znika, pamięć pusta | bez zmian | NR `option_off` |
 | Kanał włączony | ✔ ogłasza to, co jest teraz | bez zmian | NR `option_off` |
 | Usługa telefonu jeszcze niezarejestrowana | ✘ pominięta na zawsze | dostaje wiadomość, gdy się zarejestruje; inne telefony od razu | SE `phone_registered_later` |
-| Telefon zwraca błąd | ✘ pominięty na zawsze | ponowienia po 5 min, 15 min, potem co godzinę, dopóki trwa problem | SE `failing_phone_is_tried_again` |
-| Telefon nie odpowiada | ✘ blokuje kolejne raporty bez limitu | limit 30 s, pozostałe telefony dostają | SE `hanging_phone_has_a_limit` |
+| Telefon zwraca błąd (także po dostarczeniu wiadomości) | ✘ pominięty na zawsze | próby od razu i po kolejnych 5, 15 i 60 min, potem koniec, także po restarcie HA | SE `failing_phone_is_tried_again`, `left_alone_after_four_tries` |
+| Usługa telefonu znika i wraca albo pojawia się nowy błąd | ✘ | wiadomość od razu i nowe cztery próby | SE `phone_that_went_away`, `left_alone_after_four_tries` |
+| Telefon nie odpowiada | ✘ blokuje kolejne raporty bez limitu | limit 30 s w tle, telefony niezależnie od siebie, także w teście z opcji | SE `hanging_phone_has_a_limit`, `silent_phones_hold_up_neither`, `options_dialog_does_not_wait` |
 | Telefon usunięty z opcji | ✔ | nie jest ponawiany | SE `phone_removed_from_options` |
+| Telefon dodany, gdy błąd już trwa | ✔ bez wiadomości | bez zmian: dopiero nowy błąd (opisane w README) | SE `phone_added_while_errors_last` |
 | Brak miejsca (zapis pamięci się nie udaje) | ✘ wyjątek przed wysyłką: brak powiadomienia, w tej sesji już nigdy | powiadomienie i telefon działają, ostrzeżenie w logu | SE `failed_save_does_not_stop` |
 | Uszkodzony plik pamięci | ✔ HA odkłada `.corrupt`, start od pustej pamięci (telefon może dostać wiadomość drugi raz) | bez zmian | SE `damaged_or_newer_memory` |
 | Plik pamięci z nowszej wersji | ✔ start od pustej pamięci, plik zostaje nadpisany | bez zmian: bez zapisu każdy restart wysyłałby na telefon | SE `damaged_or_newer_memory` |
@@ -59,7 +66,11 @@ A = administrator, D = domownik.
 
 | Zdarzenie | Rozmiar | Dziś | Oczekiwane | Test |
 |---|---|---|---|---|
-| Integracja niezaładowana, nieudany start, wyłączona | button, tile, compact | ✘ „Jeszcze nie sprawdzono” albo „Nieskonfigurowane” z martwym „Sprawdź teraz” (A) | „Niedostępna · YAML Checker nie jest załadowany”, bez przycisków; pełne zdanie w etykiecie, w compact widoczne. A: co zrobić; D: poproś administratora | NL |
+| Integracja niezaładowana, nieudany start | button, tile, compact | ✘ „Jeszcze nie sprawdzono” albo „Nieskonfigurowane” z martwym „Sprawdź teraz” (A) | „Niedostępna · YAML Checker nie jest załadowany”, bez przycisków; pełne zdanie w etykiecie, w compact widoczne. A: co zrobić; D: poproś administratora | NL |
+| Integracja wyłączona albo nieskonfigurowana, także po restarcie HA | wszystkie | ✘ „Nieskonfigurowane” albo „nie jest załadowany” bez rozróżnienia | osobne zdanie dla każdego stanu, dla A i D; rozstrzyga jedno `config_entries/get` | NL |
+| Integracja działa, encje wyniku wyłączone | małe; pełna | ✘ fałszywe „nie jest załadowany” | „Brak danych · Jego encje są wyłączone”, „Sprawdź teraz” działa; pełna nic nie twierdzi | NL |
+| HA się uruchamia (NOT_RUNNING, STARTING) | wszystkie | ✘ „nie jest załadowany” | „Home Assistant się uruchamia”, bez zapytań | NL |
+| Brak odpowiedzi o stan integracji, szybkie zmiany `hass` | wszystkie | – | jedno zapytanie na połączenie; po błędzie odstępy 5–120 s; bez fałszywych twierdzeń | NL |
 | jw. | pełna | ✘ nic, dopóki ktoś nie uruchomi skanu; D dostaje zdanie o administratorze w Ustawieniach | to samo zdanie nad zakładkami; pozostałe zakładki działają | NL |
 | Załadowana ponownie | wszystkie | ✘ stary komunikat zostaje w Plikach i Wklej | wszystko wraca samo | NL |
 | Brak integracji | małe | ✔ „Nieskonfigurowane”, bez przycisków | bez zmian | LV |

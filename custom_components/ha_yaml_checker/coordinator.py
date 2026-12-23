@@ -13,7 +13,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_MAX_ISSUES, DOMAIN, EVENT_SCAN_COMPLETED
-from .syntax import is_warning, not_covered, scan_files
+from .syntax import error_files, is_warning, not_covered, scan_files
 
 _LOGGER = logging.getLogger(__name__)
 SIGNAL_UPDATE = f"{DOMAIN}_scan_updated"
@@ -21,6 +21,9 @@ ISSUE_ID = "yaml_syntax_error"
 # 5.4.3: repairs only where the person must act on a file.
 ISSUE_CONFIG_UNREADABLE = "config_unreadable"
 ISSUE_INCLUDE_PROBLEM = "include_problem"
+# hass.data: files behind the syntax error repair, and what could not be
+# followed when they were last seen. As the repair, it outlives a reload only.
+REPAIR_FILES = f"{DOMAIN}_repair_files"
 ISSUE_IDS = (ISSUE_ID, ISSUE_CONFIG_UNREADABLE, ISSUE_INCLUDE_PROBLEM)
 # Includes Home Assistant itself refuses: a file that includes itself again,
 # and a path outside the configuration folder or through a symbolic link.
@@ -110,12 +113,23 @@ def summarize(result: dict[str, Any] | None, max_issues: int = DEFAULT_MAX_ISSUE
 
 
 @callback
-def async_update_repairs(hass: HomeAssistant, result: dict[str, Any] | None, failures: bool, incomplete: bool) -> None:
+def async_withdraw_repairs(hass: HomeAssistant) -> None:
+    hass.data.pop(REPAIR_FILES, None)
+    for issue_id in ISSUE_IDS:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
+@callback
+def async_update_repairs(hass: HomeAssistant, result: dict[str, Any] | None) -> None:
     """Create or remove the repairs for one finished scan."""
-    if failures:
+    known, before = hass.data.get(REPAIR_FILES, (set(), set()))
+    failing, unchecked, blocked = error_files(result, known, before)
+    hass.data[REPAIR_FILES] = (failing | unchecked, before if unchecked else blocked)
+    if failing:
         ir.async_create_issue(hass, DOMAIN, ISSUE_ID, is_fixable=False,
             severity=ir.IssueSeverity.WARNING, translation_key="yaml_syntax_error")
-    elif not incomplete:
+    elif not unchecked:
+        # Every file that had an error is correct or gone; other warnings do not matter.
         ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
     rows = [row for row in (result or {}).get("files", []) if isinstance(row, dict)]
     root = next((row for row in rows if row.get("file") == ROOT_FILE), None)
@@ -185,7 +199,7 @@ class ScanCoordinator:
             self.include_references = include_references(result)
             cover = coverage(result)
             self.files_not_covered, self.outside_include_graph = cover["files_not_covered"], cover["outside_include_graph"]
-            async_update_repairs(self.hass, result, bool(failures), incomplete)
+            async_update_repairs(self.hass, result)
             async_dispatcher_send(self.hass, SIGNAL_UPDATE)
             self.hass.bus.async_fire(EVENT_SCAN_COMPLETED, {
                 "files_scanned": self.files_scanned, "errors": self.errors, "warnings": self.warnings,

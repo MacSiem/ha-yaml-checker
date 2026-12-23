@@ -1,10 +1,12 @@
-## 5.4.4 (2026-12-22)
+## 5.4.4 (2026-12-23)
 
 - Privacy: the notification about syntax errors no longer shows file names or line numbers, because household members can read it too. It says how many files have an error; administrators see which ones in YAML Checker → **Files**. The same applies to the message sent to your phone.
 - Privacy: the Repairs entry about an `!include` that cannot be followed no longer shows the file and line.
-- While YAML Checker is not loaded, every card size now says so in English or Polish, without buttons that cannot work: administrators read what to do, household members whom to ask. The card returns to normal by itself.
-- After a restart the notification about errors that are still there comes back, without a new message on your phone. A notification you closed stays closed until there is a new error.
-- Your phone no longer misses the message when its notify service starts later than YAML Checker or fails for a while: it is tried again while the errors last.
+- When the YAML Checker integration is disabled, not set up or not loaded, every card size now says which one it is, in English or Polish, without buttons that cannot work: administrators read what to do, household members whom to ask. While Home Assistant starts, the card says that instead, and the small sizes say when only YAML Checker's entities are disabled. The card returns to normal by itself.
+- After a restart the notification about errors that are still there comes back, without a new message on your phone. A notification you closed is shown again only while another file has an error.
+- Your phone no longer misses the message when its notify service starts later than YAML Checker or fails for a while: a failed message is tried again after another 5, 15 and 60 minutes, then only when the service comes back or there is a new error. Phones no longer wait for each other, and reloading the integration does not send a message twice.
+- A file with an error that cannot be read for a moment, or is behind an error in `configuration.yaml`, no longer counts as corrected: the notification stays, one you closed does not come back, and your phone gets no second message.
+- Fixed: the **YAML syntax error** repair stayed after the file was corrected when the configuration had another lasting warning, such as a missing `!include` file.
 - Disabling the integration removes its notification and its Repairs entries.
 - Fixed: a full disk could stop the notification, and one impossible `!include` path or a very deeply nested `configuration.yaml` could stop the whole file scan.
 - File scans read each file's YAML once instead of two or three times.

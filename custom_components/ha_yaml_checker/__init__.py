@@ -16,7 +16,7 @@ from homeassistant.helpers.storage import Store
 import homeassistant.helpers.config_validation as cv
 
 from . import frontend, services, websocket_api
-from .coordinator import ISSUE_IDS, LAST_SCAN_STORE_KEY, LAST_SCAN_STORE_VERSION, ScanCoordinator
+from .coordinator import LAST_SCAN_STORE_KEY, LAST_SCAN_STORE_VERSION, ScanCoordinator, async_withdraw_repairs
 from .notifications import STORE_KEY, STORE_VERSION, ErrorNotifier, async_withdraw
 from .const import CONF_DAILY_SCAN, CONF_SHOW_PANEL, DAILY_SCAN_TIME, DEFAULT_DAILY_SCAN, DEFAULT_SHOW_PANEL, DOMAIN
 
@@ -55,8 +55,7 @@ def _delete_retired_issues(hass: HomeAssistant) -> None:
 def _async_withdraw(hass: HomeAssistant) -> None:
     """Disabled or removed: nothing scans any more, so nothing stays on screen."""
     async_withdraw(hass)
-    for issue_id in ISSUE_IDS:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
+    async_withdraw_repairs(hass)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

@@ -273,7 +273,7 @@ Without `variant` the card is the full YAML Checker described above, exactly as 
 
 The value is the number of files with a YAML syntax error in the last file scan. Files or includes the scan could not check (too large, unreadable, a missing include target, a path outside the configuration folder) are shown as separate warnings, for example `No errors · 1 warning · 57 of 59 files`, and are never added to the errors. The file count says how much of the configuration was checked: `59 files` when every file of the include graph was checked, `57 of 59 files` when some could not be followed (YAML files in the configuration folder that `configuration.yaml` never includes are not part of the configuration, because Home Assistant does not load them, so they are not in the count). The colour is red only for a syntax error, amber for warnings, green only when the whole include graph was checked without errors or warnings, and neutral otherwise: before the first scan, when part of the configuration was not checked, and with a 5.3 integration, which checked top-level files only (`4 top-level files`). On very narrow cards (3 columns) the YAML Checker icon in the state colour and the number are shown; the full breakdown is always in the tooltip and the screen reader label.
 
-The small sizes read the integration's sensors, so every household member sees them without any administrator request. Without the integration they show **Not set up**; when it is installed but not loaded, **Unavailable** and what to do; before the first scan **Not checked yet**. **Check now** appears only for administrators. It asks for confirmation, then calls `ha_yaml_checker.scan`, which only reads YAML files inside the configuration folder (never `secrets.yaml`), and shows whether the scan worked.
+The small sizes read the integration's sensors, so every household member sees them without any administrator request. Without the integration they show **Not set up**; when it is disabled, not loaded or its entities are disabled, they say so and what to do; before the first scan **Not checked yet**. **Check now** appears only for administrators. It asks for confirmation, then calls `ha_yaml_checker.scan`, which only reads YAML files inside the configuration folder (never `secrets.yaml`), and shows whether the scan worked.
 
 A small button next to bubble or Mushroom buttons:
 
@@ -446,17 +446,21 @@ the card, the **Check** button, the action or the daily scan) it compares the
 files with a syntax error with the previous scan. When a file has a new error,
 one Home Assistant notification says how many files have an error and where an
 administrator sees which ones (YAML Checker → **Files**). There is never
-more than one, the same errors are not announced again, and it disappears by itself when a scan
-finds no syntax errors. After a restart it comes back while the errors last,
-without a new message on your phone; one you closed stays closed until there is
-a new error.
+more than one, the same errors are not announced again, and it disappears by
+itself when a scan finds no syntax errors. After a restart it comes back while the errors last,
+without a new message on your phone; one you closed is shown again only while
+another file has an error. A file that cannot be read for a moment does not count as corrected.
 
 In Settings → Devices & services → YAML Checker → **Configure**:
 
 - **Notify me about new YAML syntax errors** – on by default.
 - **Also send to these notify services (phones)** – optional; the list shows
-  the `notify.*` services you have. A service that is not available yet, or that
-  fails, is tried again while the errors last and does not stop the others.
+  the `notify.*` services you have. A service that is not available
+  gets the message when it is back, if the errors are still there. One that fails
+  is tried again after another 5, 15 and 60 minutes, then only when it goes away
+  and comes back or there is a new error. Phones do not wait for each other. A
+  phone you add while errors last gets no message about them, only about the next
+  new error.
 - **Send a test notification after saving** – sends one test message. The same
   test is the administrator-only action `ha_yaml_checker.send_test_notification`.
 
@@ -508,7 +512,8 @@ over its existing connection, including `config/core/check_config`, native
 registry and system log WebSocket commands, and `template`. The integration's pasted YAML
 parser runs in memory and returns no source text. Administrators control
 whether other users can parse pasted YAML. Scanning configuration files
-requires administrator access. The file scanner returns only fixed filenames and syntax status. There's
+requires administrator access. The file scan returns syntax status, file paths relative to the
+configuration folder and line numbers, to administrators only, never file contents. There's
 no analytics, and no
 CDN-hosted fonts or scripts — the Bento CSS design system and the XSS-escape
 helper are bundled inline in the single JS file. The card's outbound links (this

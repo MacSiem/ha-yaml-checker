@@ -54,7 +54,9 @@ class YAMLCheckerOptionsFlow(OptionsFlow):
         if user_input is not None:
             data = notification_options(user_input, options)
             if user_input.get(CONF_SEND_TEST):
-                await async_send_test(self.hass, notification_config(data))
+                # In the background: a phone that does not answer must not hold the dialog.
+                self.hass.async_create_background_task(
+                    async_send_test(self.hass, notification_config(data)), f"{DOMAIN}_notification_test")
             return self.async_create_entry(data=data)
         config = notification_config(options)
         schema = {

@@ -80,7 +80,8 @@ async def _restart(hass, entry):
     """What a restart leaves: the stored files, but neither hass.data nor notifications."""
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
-    hass.data.pop(nt.SHOWN, None)
+    for key in (nt.SHOWN, nt.SHARED, yaml_coordinator.REPAIR_FILES):
+        hass.data.pop(key, None)
     persistent_notification._async_get_or_create_notifications(hass).clear()
     await _start(hass, entry)
 
@@ -110,7 +111,7 @@ async def test_closed_by_the_user_stays_closed(hass, scanner, hass_storage):
     entry = await _setup(hass, WITH_PHONE)
     _close(hass)
     await hass.async_block_till_done()
-    assert hass_storage[nt.STORE_KEY]["data"]["dismissed"] is True, "stored at once"
+    assert hass_storage[nt.STORE_KEY]["data"]["dismissed"] == ["automations.yaml", "scripts.yaml"], "stored at once"
     await _scan(hass, entry)
     assert _shown(hass) is None
     await _restart(hass, entry)
@@ -121,6 +122,14 @@ async def test_closed_by_the_user_stays_closed(hass, scanner, hass_storage):
     scanner.result = _result("scripts.yaml", "new.yaml")
     await _scan(hass, entry)
     assert _shown(hass) is not None and len(phone) == 2
+    scanner.result = _result("scripts.yaml")
+    await _scan(hass, entry)
+    assert _shown(hass) is None and len(phone) == 2, "the new error is corrected, the rest was closed"
+    scanner.result = _result()
+    await _scan(hass, entry)
+    scanner.result = _result("scripts.yaml")
+    await _scan(hass, entry)
+    assert _shown(hass) and len(phone) == 3
     assert "dismissed" not in hass_storage[nt.STORE_KEY]["data"]
 
 
@@ -181,28 +190,68 @@ async def test_phone_removed_from_options_is_not_tried_again(hass, scanner):
     assert phone == []
 
 
-async def test_failing_phone_is_tried_again(hass, scanner):
+async def _pass_time(hass, entry, *waits):
+    """Let the retry timers of the loaded notifier run out, one wait after another."""
+    notifier = entry.runtime_data.notifier
+    now = notifier._clock()
+    for wait in waits:
+        now += wait + 5
+        notifier._clock = lambda: now
+        async_fire_time_changed(hass, dt_util.utc_from_timestamp(now) + timedelta(seconds=1))
+        await hass.async_block_till_done()
+
+
+def _broken_phone(hass, works_after=1000):
     calls = []
 
     async def phone(call):
         calls.append(call)
-        if len(calls) < 3:
-            raise RuntimeError("offline")
+        if len(calls) <= works_after:
+            raise RuntimeError("delivered, then an error")
 
     hass.services.async_register("notify", PHONE, phone)
+    return calls
+
+
+async def test_failing_phone_is_tried_again(hass, scanner):
+    calls = _broken_phone(hass, works_after=2)
     entry = await _setup(hass, WITH_PHONE)
-    notifier, now = entry.runtime_data.notifier, dt_util.utcnow()
     assert len(calls) == 1
     await _scan(hass, entry)
     assert len(calls) == 1, "a scan before the time does not send"
-    passed = 0
-    for wait, expected in ((300, 2), (900, 3), (3600, 3)):
-        passed += wait + 5
-        notifier._clock = lambda: now.timestamp() + passed
-        async_fire_time_changed(hass, now + timedelta(seconds=passed))
-        await hass.async_block_till_done()
+    await _pass_time(hass, entry, 300)
+    assert len(calls) == 2
+    await _pass_time(hass, entry, 900, 3600, 3600)
+    assert len(calls) == 3 and entry.runtime_data.notifier._pending == {}
+
+
+async def test_failing_phone_is_left_alone_after_four_tries(hass, scanner):
+    calls = _broken_phone(hass)
+    entry = await _setup(hass, WITH_PHONE)
+    for wait, expected in ((300, 2), (900, 3), (3600, 4)):
+        await _pass_time(hass, entry, wait)
         assert len(calls) == expected
-    assert notifier._pending == {}
+    await _pass_time(hass, entry, *[3600] * 30)
+    await _scan(hass, entry)
+    await _restart(hass, entry)
+    await _pass_time(hass, entry, *[3600] * 5)
+    assert len(calls) == 4, "neither time, a scan nor a restart starts it again"
+    scanner.result = _result("automations.yaml", "scripts.yaml", "new.yaml")
+    await _scan(hass, entry)
+    assert len(calls) == 5, "a new error does"
+
+
+@pytest.mark.parametrize("tries", [1, 4])
+async def test_phone_that_went_away_gets_the_message_as_soon_as_it_is_back(hass, scanner, tries):
+    calls = _broken_phone(hass)
+    entry = await _setup(hass, WITH_PHONE)
+    await _pass_time(hass, entry, *[3600] * (tries - 1))
+    assert len(calls) == tries
+    hass.services.async_remove("notify", PHONE)
+    await hass.async_block_till_done()
+    phone = async_mock_service(hass, "notify", PHONE)
+    await hass.async_block_till_done()
+    assert len(phone) == 1 and entry.runtime_data.notifier._pending == {}
 
 
 async def test_hanging_phone_has_a_limit(hass, scanner, monkeypatch):
@@ -221,22 +270,216 @@ async def test_hanging_phone_has_a_limit(hass, scanner, monkeypatch):
     assert list(entry.runtime_data.notifier._pending) == [PHONE]
 
 
+class SlowPhone:
+    """Takes a message only when released."""
+
+    def __init__(self, hass, name=PHONE, error=None):
+        self.started, self.release, self.got, self.error = asyncio.Event(), asyncio.Event(), [], error
+        hass.services.async_register("notify", name, self.take)
+
+    async def take(self, call):
+        self.started.set()
+        await self.release.wait()
+        self.got.append(call)
+        if self.error:
+            raise self.error
+
+
+async def _wait(event):
+    async with asyncio.timeout(5):
+        await event.wait()
+
+
+async def _settle(hass, task_done):
+    async with asyncio.timeout(5):
+        while not task_done():
+            await asyncio.sleep(0.01)
+    await hass.async_block_till_done()
+
+
 async def test_unload_while_a_phone_hangs(hass, scanner, hass_storage):
-    started, release = asyncio.Event(), asyncio.Event()
-
-    async def phone(_call):
-        started.set()
-        await release.wait()
-
-    hass.services.async_register("notify", PHONE, phone)
+    phone = SlowPhone(hass)
     entry = await _entry(hass, WITH_PHONE)
     assert await hass.config_entries.async_setup(entry.entry_id)
+    await _wait(phone.started)
     async with asyncio.timeout(5):
-        await started.wait()
         assert await hass.config_entries.async_remove(entry.entry_id)
-    release.set()
-    await hass.async_block_till_done()
+    phone.release.set()
+    await _settle(hass, lambda: phone.got)
     assert _shown(hass) is None and nt.STORE_KEY not in hass_storage
+
+
+@pytest.mark.parametrize("released", ["while unloaded", "after the reload"])
+@pytest.mark.parametrize("error", [None, RuntimeError("offline")])
+async def test_reload_while_a_message_is_on_its_way_does_not_send_it_again(hass, scanner, released, error):
+    phone = SlowPhone(hass, error=error)
+    entry = await _entry(hass, WITH_PHONE)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await _wait(phone.started)
+    async with asyncio.timeout(5):
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    if released == "while unloaded":
+        phone.release.set()
+        await _settle(hass, lambda: phone.got)
+    await _start(hass, entry)
+    await _scan(hass, entry)
+    phone.release.set()
+    await _settle(hass, lambda: phone.got and not hass.data[nt.SHARED].sending)
+    await _scan(hass, entry)
+    assert len(phone.got) == 1
+    # A failure counts as the first try of the reloaded integration.
+    waiting = entry.runtime_data.notifier._pending
+    assert waiting == {} if error is None else waiting[PHONE]["failures"] == 1
+
+
+async def test_new_error_while_a_message_is_on_its_way_is_sent_after_it(hass, scanner):
+    phone = SlowPhone(hass)
+    entry = await _entry(hass, WITH_PHONE)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await _wait(phone.started)
+    scanner.result = _result("automations.yaml", "scripts.yaml", "new.yaml")
+    await _scan(hass, entry)
+    phone.release.set()
+    await _settle(hass, lambda: len(phone.got) == 2 and not hass.data[nt.SHARED].sending)
+    assert [call.data["title"].split()[-2] for call in phone.got] == ["2", "3"]
+
+
+async def test_silent_phones_hold_up_neither_each_other_nor_the_correction(hass, scanner):
+    phones = [SlowPhone(hass, name) for name in ("p0", "p1", "p2")]
+    entry = await _entry(hass, {nt.CONF_NOTIFY_SERVICES: ["p0", "p1", "p2"]})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    for phone in phones:
+        await _wait(phone.started)
+    assert _shown(hass)
+    scanner.result = _result()
+    await _scan(hass, entry)
+    assert _shown(hass) is None and not any(phone.got for phone in phones)
+    for phone in phones:
+        phone.release.set()
+    await _settle(hass, lambda: not hass.data[nt.SHARED].sending)
+    assert [len(phone.got) for phone in phones] == [1, 1, 1]
+
+
+async def test_the_test_message_is_sent_to_all_phones_at_once(hass):
+    phones = [SlowPhone(hass, name) for name in ("p0", "p1")]
+    test = hass.async_create_task(nt.async_send_test(hass, {"notify_services": ["p0", "p1", "gone"]}))
+    for phone in phones:
+        await _wait(phone.started)
+        phone.release.set()
+    assert await test == {"delivered": ["persistent_notification", "notify.p0", "notify.p1"], "skipped": ["notify.gone"]}
+
+
+async def test_options_dialog_does_not_wait_for_the_test_message(hass, scanner):
+    phone = SlowPhone(hass)
+    entry = await _setup(hass)
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    async with asyncio.timeout(5):
+        done = await hass.config_entries.options.async_configure(flow["flow_id"], {
+            nt.CONF_NOTIFY_ERRORS: False, nt.CONF_NOTIFY_SERVICES: [PHONE], nt.CONF_SEND_TEST: True})
+    assert done["type"] == "create_entry"
+    await _wait(phone.started)
+    assert phone.got == []
+    phone.release.set()
+    await _settle(hass, lambda: phone.got)
+
+
+async def test_phone_added_while_errors_last_waits_for_the_next_error(hass, scanner):
+    entry = await _setup(hass)
+    phone = async_mock_service(hass, "notify", PHONE)
+    hass.config_entries.async_update_entry(entry, options=WITH_PHONE)
+    await hass.async_block_till_done()
+    assert phone == []
+    scanner.result = _result("automations.yaml", "scripts.yaml", "new.yaml")
+    await _scan(hass, entry)
+    assert len(phone) == 1
+
+
+UNREAD = {"file": "automations.yaml", "status": "skipped", "reason": "read_error"}
+LINKED = {"file": "configuration.yaml", "line": 1, "column": 1, "tag": "!include", "reason": "unreadable_or_symlink",
+          "target": "automations.yaml"}
+MISSING = {"file": "configuration.yaml", "line": 3, "column": 1, "tag": "!include", "reason": "missing", "target": "x.yaml"}
+
+
+def _unchecked(how):
+    result = _result()
+    if how == "skipped":
+        result["files"].append(UNREAD)
+    elif how == "unreadable include":
+        result["include_problems"].append(LINKED)
+    elif how == "root broken":
+        result["files"] = [{"file": "configuration.yaml", "status": "fail", "line": 1},
+                           {"file": "automations.yaml", "status": "skipped", "reason": "outside_include_graph"}]
+    elif how == "root unreadable":
+        result["files"] = [{"file": "configuration.yaml", "status": "skipped", "reason": "read_error"}]
+    return result
+
+
+@pytest.mark.parametrize("how", ["skipped", "unreadable include", "root unreadable"])
+@pytest.mark.parametrize("closed", [True, False])
+async def test_a_file_that_cannot_be_checked_is_not_corrected(hass, scanner, how, closed):
+    phone = async_mock_service(hass, "notify", PHONE)
+    scanner.result = broken = _result("automations.yaml")
+    entry = await _setup(hass, WITH_PHONE)
+    if closed:
+        _close(hass)
+        await hass.async_block_till_done()
+    for result in (_unchecked(how), _unchecked(how), broken):
+        scanner.result = result
+        await _scan(hass, entry)
+        assert (_shown(hass) is None) is closed and _issue(hass) and len(phone) == 1
+    scanner.result = _unchecked(how)
+    await _restart(hass, entry)
+    assert (_shown(hass) is None) is closed and len(phone) == 1
+    scanner.result = _result()
+    await _scan(hass, entry)
+    assert _shown(hass) is None and _issue(hass) is None
+    scanner.result = broken
+    await _scan(hass, entry)
+    assert _shown(hass) and len(phone) == 2, "after a correction it is a new error"
+
+
+@pytest.mark.parametrize("closed", [True, False])
+async def test_files_behind_a_broken_configuration_are_not_corrected(hass, scanner, closed):
+    phone = async_mock_service(hass, "notify", PHONE)
+    scanner.result = broken = _result("automations.yaml")
+    entry = await _setup(hass, WITH_PHONE)
+    if closed:
+        _close(hass)
+        await hass.async_block_till_done()
+    scanner.result = _unchecked("root broken")
+    await _scan(hass, entry)
+    await _restart(hass, entry)
+    assert "2 files" in _shown(hass)["title"] and len(phone) == 2, "configuration.yaml is the new error"
+    scanner.result = broken
+    await _scan(hass, entry)
+    assert (_shown(hass) is None) is closed and len(phone) == 2
+
+
+@pytest.mark.parametrize("gone", [True, False])
+async def test_a_lasting_warning_does_not_keep_the_repair(hass, scanner, gone):
+    scanner.result = _result("automations.yaml")
+    scanner.result["files"].append({"file": "big.yaml", "status": "skipped", "reason": "too_large"})
+    entry = await _setup(hass)
+    assert _issue(hass)
+    scanner.result = _result()
+    if not gone:
+        scanner.result["files"].append({"file": "automations.yaml", "status": "pass"})
+    scanner.result["files"].append({"file": "big.yaml", "status": "skipped", "reason": "too_large"})
+    scanner.result["include_problems"].append(MISSING)
+    await _scan(hass, entry)
+    assert _issue(hass) is None and _shown(hass) is None
+
+
+async def test_the_repair_is_kept_over_a_reload_until_the_file_can_be_read(hass, scanner):
+    scanner.result = _result("automations.yaml")
+    entry = await _setup(hass)
+    scanner.result = _unchecked("skipped")
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _issue(hass)
+    scanner.result = _result()
+    await _scan(hass, entry)
+    assert _issue(hass) is None
 
 
 async def test_a_late_report_after_removal_shows_and_stores_nothing(hass, scanner, hass_storage):

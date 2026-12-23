@@ -23,7 +23,7 @@
           "allow_user_paste_check": "Sprawdzany jest tylko wklejony tekst. Skan plików i panel pozostają dostępne administratorom.",
           "daily_scan": "Uruchamia skan plików tylko do odczytu raz dziennie o 03:17 czasu lokalnego. Domyślnie wyłączone.",
           "notify_errors": "Gdy skan znajdzie błąd składni w pliku, który wcześniej go nie miał, jedno powiadomienie Home Assistant poda liczbę plików z błędem; które to pliki, administrator zobaczy w YAML Checker. Zniknie samo, gdy błędów już nie będzie. Domyślnie włączone.",
-          "notify_services": "Opcjonalne. Niedostępna usługa dostanie wiadomość, gdy wróci, jeśli błędy nadal będą.",
+          "notify_services": "Opcjonalne. Gdy usługa zwróci błąd, wiadomość jest ponawiana po kolejnych 5, 15 i 60 minutach, a potem dopiero, gdy usługa zniknie i wróci albo pojawi się nowy błąd. Niedostępna usługa dostanie ją, gdy wróci. Telefon dodany, gdy błędy już trwają, dostanie wiadomość przy następnym nowym błędzie.",
           "send_test_notification": "Wysyła jedną wiadomość testową do powiadomień Home Assistant i do usług wybranych powyżej."
         }
       }

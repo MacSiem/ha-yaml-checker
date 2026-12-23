@@ -445,3 +445,39 @@ def not_covered(rows: list[dict[str, Any]], problems: list[dict[str, Any]]) -> d
     lost = len({item.get("target") or f"#{index}" for index, item in enumerate(problems)
                 if item.get("reason") not in ("include_loop", "invalid_include")})
     return {"include_references": len(problems), "files": unchecked + lost, "outside_include_graph": outside}
+
+
+def error_files(result: dict[str, Any] | None, known=(), blocked=()) -> tuple[set[str], set[str], set[str]]:
+    """What a scan says about files with a syntax error.
+
+    known: files with an error so far; blocked: the files that could not be
+    followed when these were last seen. Returns (files with an error now,
+    known files this scan could not check, files it could not follow).
+
+    A known file that passes, is gone or is no longer part of the
+    configuration is not in either of the first two. One that cannot be read
+    stays, and so does one the scan did not reach because a file that could be
+    followed before (it may be the one with the !include) now cannot.
+    """
+    rows = {row["file"]: row for row in (result or {}).get("files", [])
+            if isinstance(row, dict) and isinstance(row.get("file"), str)}
+    problems = (result or {}).get("include_problems")
+    # Also folders: whatever is below them was not seen.
+    lost = {item["target"] for item in (problems if isinstance(problems, list) else ())
+            if isinstance(item, dict) and isinstance(item.get("target"), str)
+            and item.get("reason") not in ("missing", "include_loop")}
+    failing = {name for name, row in rows.items() if row.get("status") == "fail"}
+    unread = {name for name, row in rows.items() if is_warning(row)} | lost
+    now_blocked = failing | unread
+    root_read = rows.get(ROOT_FILE, {}).get("status") in ("pass", "fail")
+    newly_blocked = bool(now_blocked - set(blocked)) or not root_read
+
+    def unchecked(name: str) -> bool:
+        row = rows.get(name)
+        if row is not None and row.get("status") == "pass":
+            return False
+        if name in unread or any(name.startswith(f"{folder}/") for folder in lost):
+            return True
+        return newly_blocked
+
+    return failing, {name for name in known if name not in failing and unchecked(name)}, now_blocked

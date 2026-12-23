@@ -1411,27 +1411,126 @@ function ycEntities(hass) {
   return index;
 }
 
-// The integration is installed but its entry is not loaded (failed, stopped or
-// disabled). Home Assistant then keeps its entities as unavailable + restored;
-// with a disabled entry they leave the registry the card sees, while the
-// component stays listed until the next restart.
+// ===== Is the integration there? (5.4.4) =====
 const ycHasKeys = value => { for (const _ in value || {}) return true; return false; };
-function ycNotLoaded(hass) {
-  const index = ycEntities(hass);
-  if (!index || !ycHasKeys(hass.states)) return false;
-  const ids = Object.values(index).filter(Boolean);
-  if (!ids.length) return ycHasKeys(hass.entities) && (hass.config?.components || []).includes(YC_DOMAIN);
+const ycOwnIds = new WeakMap();
+// 'live' (at least one entity is provided now), 'restored' (Home Assistant only
+// remembers them: the entry is not loaded), 'none' (no entity at all: never set
+// up, disabled, or every entity disabled) or null (not known yet).
+function ycPresence(hass) {
+  const registry = hass?.entities;
+  if (!registry || typeof registry !== 'object' || !ycHasKeys(hass.states)) return null;
+  let ids = ycOwnIds.get(registry);
+  if (!ids) {
+    ids = Object.values(registry).filter(item => item?.platform === YC_DOMAIN && typeof item.entity_id === 'string').map(item => item.entity_id);
+    ycOwnIds.set(registry, ids);
+  }
+  if (!ids.length) return ycHasKeys(registry) ? 'none' : null;
   const own = ids.map(id => hass.states[id]).filter(Boolean);
-  return own.length > 0 && own.every(state => state.state === 'unavailable' && state.attributes?.restored === true);
+  if (!own.length) return null;
+  return own.every(state => state.state === 'unavailable' && state.attributes?.restored === true) ? 'restored' : 'live';
 }
-const ycLoaded = hass => Object.values(ycEntities(hass) || {}).some(id => id && hass.states?.[id] && hass.states[id].state !== 'unavailable');
-function ycNotLoadedText(hass, pl) {
-  if (hass?.user?.is_admin === true && hass.user.is_active !== false) return pl
-    ? 'YAML Checker nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „YAML Checker” i dodaj ją, włącz albo przeładuj.'
-    : 'YAML Checker is not loaded. In Settings → Devices & services, find “YAML Checker” and add, enable or reload it.';
-  return pl ? 'YAML Checker nie jest załadowany. Poproś administratora o sprawdzenie integracji.'
-    : 'YAML Checker is not loaded. Ask an administrator to check the integration.';
+// Only the config entry tells the reasons for 'none' apart, and every user may
+// read it. One question per connection and user, shared by all cards: never a
+// second one while the first is on its way, and after an answer or a failure
+// not before `next`, however often hass changes.
+const ycEntryRecords = new WeakMap();
+const YC_ENTRY_FRESH_MS = 120000, YC_ENTRY_TIMEOUT_MS = 10000;
+const ycStarting = hass => ['NOT_RUNNING', 'STARTING'].includes(hass?.config?.state);
+const ycInstalled = hass => (hass?.config?.components || []).includes(YC_DOMAIN);
+const ycCanAsk = hass => !!hass?.user && hass.user.is_active !== false && typeof hass.callWS === 'function'
+  && !!hass.connection && typeof hass.connection === 'object' && hass.connection.connected === true;
+function ycEntryRecord(hass) {
+  const record = hass?.connection && typeof hass.connection === 'object' ? ycEntryRecords.get(hass.connection) : null;
+  return record && record.userId === hass.user?.id ? record : null;
 }
+// null (nothing to say), 'starting', 'not_loaded', 'disabled', 'absent',
+// 'entities_off' (it works, but its result entities are disabled), 'asking' or
+// 'unknown' (the question failed). Reads only; ycAskEntry asks.
+function ycIntegration(hass) {
+  const presence = ycPresence(hass);
+  if (presence === 'live') { const index = ycEntities(hass); return index.errors || index.problem ? null : 'entities_off'; }
+  if (!presence) return null;
+  if (ycStarting(hass)) return 'starting';
+  if (presence === 'restored') return 'not_loaded';
+  const record = ycEntryRecord(hass);
+  if (record?.value) return record.value === 'loaded' ? 'entities_off' : record.value;
+  return !record?.failures && ycCanAsk(hass) ? 'asking' : 'unknown';
+}
+function ycAskEntry(card) {
+  const hass = card._hass, presence = ycPresence(hass);
+  let record = ycEntryRecord(hass);
+  if (presence !== 'none') {
+    // Its entities are there: an earlier answer is over.
+    if (presence && record) { record.value = null; record.failures = 0; if (!record.wire) record.next = 0; }
+    return;
+  }
+  if (!card.isConnected || ycStarting(hass) || !ycCanAsk(hass)) return;
+  if (!record) {
+    record = { userId: hass.user.id, value: null, failures: 0, next: 0, wire: false, installed: null, cards: new Set() };
+    ycEntryRecords.set(hass.connection, record);
+  }
+  record.cards.add(card);
+  if (record.wire) return;
+  const installed = ycInstalled(hass);
+  if (record.installed !== null && record.installed !== installed) record.next = 0;
+  if (Date.now() < record.next) return;
+  record.wire = true; record.installed = installed;
+  const tell = method => {
+    for (const item of [...record.cards]) {
+      if (!item.isConnected) record.cards.delete(item);
+      else if (ycEntryRecord(item._hass) === record) item[method]();
+    }
+  };
+  let timer;
+  const deadline = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), YC_ENTRY_TIMEOUT_MS); });
+  Promise.race([Promise.resolve().then(() => hass.callWS({ type: 'config_entries/get', domain: YC_DOMAIN })), deadline]).then(list => {
+    if (!Array.isArray(list)) throw new Error('invalid');
+    const own = list.filter(item => item?.domain === YC_DOMAIN && item.source !== 'ignore');
+    record.value = !own.length ? 'absent' : own.every(item => item.disabled_by) ? 'disabled'
+      : own.some(item => item.state === 'loaded') ? 'loaded' : 'not_loaded';
+    record.failures = 0; record.next = Date.now() + YC_ENTRY_FRESH_MS;
+  }).catch(() => {
+    // 5, 10, 20 … at most 120 seconds, also when Home Assistant is quiet.
+    const delay = Math.min(120000, 5000 * 2 ** Math.min(record.failures++, 5));
+    record.next = Date.now() + delay;
+    setTimeout(() => tell('_askEntry'), delay + 50);
+  }).finally(() => { clearTimeout(timer); record.wire = false; tell('_entryAnswered'); });
+}
+// Home Assistant answered "not loaded": what the entry said before is outdated.
+function ycForgetEntry(hass) {
+  const record = ycEntryRecord(hass);
+  if (record && !record.wire && !record.failures) { record.value = null; record.next = 0; }
+}
+const YC_STATE_TEXTS = {
+  starting: { en: ['Home Assistant is starting'], pl: ['Home Assistant się uruchamia'] },
+  not_loaded: {
+    en: ['YAML Checker is not loaded. In Settings → Devices & services, find “YAML Checker” and add, enable or reload it.',
+      'YAML Checker is not loaded. Ask an administrator to check the integration.'],
+    pl: ['YAML Checker nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „YAML Checker” i dodaj ją, włącz albo przeładuj.',
+      'YAML Checker nie jest załadowany. Poproś administratora o sprawdzenie integracji.'] },
+  disabled: {
+    en: ['YAML Checker is disabled. In Settings → Devices & services, enable “YAML Checker”.', 'YAML Checker is disabled. Ask an administrator to enable the integration.'],
+    pl: ['YAML Checker jest wyłączony. W menu Ustawienia → Urządzenia oraz usługi włącz integrację „YAML Checker”.', 'YAML Checker jest wyłączony. Poproś administratora o włączenie integracji.'] },
+  absent: {
+    en: ['The YAML Checker integration is not set up. In Settings → Devices & services, add “YAML Checker”.', 'The YAML Checker integration is not set up. Ask an administrator to add it.'],
+    pl: ['Integracja YAML Checker nie jest skonfigurowana. W menu Ustawienia → Urządzenia oraz usługi dodaj integrację „YAML Checker”.', 'Integracja YAML Checker nie jest skonfigurowana. Poproś administratora o jej dodanie.'] },
+  entities_off: {
+    en: ['The YAML Checker entities with the scan result are disabled. In Settings → Devices & services → YAML Checker, enable them.', 'The YAML Checker entities with the scan result are disabled. Ask an administrator to enable them.'],
+    pl: ['Encje YAML Checker z wynikiem skanu są wyłączone. Włącz je w menu Ustawienia → Urządzenia oraz usługi → YAML Checker.', 'Encje YAML Checker z wynikiem skanu są wyłączone. Poproś administratora o ich włączenie.'] },
+};
+function ycStateText(hass, state, pl) {
+  const [admin, member] = YC_STATE_TEXTS[state][pl ? 'pl' : 'en'];
+  return hass?.user?.is_admin === true && hass.user.is_active !== false ? admin : member || admin;
+}
+// The states the full card has a line for. Its other checks work without the
+// integration, so nothing is said while the reason is not known.
+function ycFullState(hass) {
+  const state = ycIntegration(hass);
+  return ['not_loaded', 'disabled', 'absent'].includes(state) || (state === 'starting' && (ycInstalled(hass) || ycPresence(hass) === 'restored')) ? state : null;
+}
+const ycLoaded = hass => ycIntegration(hass) === 'entities_off'
+  || Object.values(ycEntities(hass) || {}).some(id => id && hass.states?.[id] && hass.states[id].state !== 'unavailable');
 // Entities named in the card's own YAML that Home Assistant does not have.
 function ycMissing(card) {
   const hass = card._hass;
@@ -1488,7 +1587,7 @@ function ycClock(hass, stamp, now = Date.now()) {
   return '';
 }
 const YC_WORDS = {
-  en: { name: 'YAML Checker', loading: 'Loading…', unavailable: 'Unavailable', notLoaded: 'YAML Checker is not loaded', notSetUp: 'Not set up', notSetUpSpoken: 'the YAML Checker integration is not set up',
+  en: { name: 'YAML Checker', loading: 'Loading…', unavailable: 'Unavailable', disabled: 'Disabled', stateLines: { starting: 'Home Assistant is starting', not_loaded: 'YAML Checker is not loaded', disabled: 'YAML Checker is disabled', absent: 'The integration is not set up', entities_off: 'Its entities are disabled' }, notSetUp: 'Not set up', notSetUpSpoken: 'the YAML Checker integration is not set up',
     notChecked: 'Not checked yet', notCheckedSpoken: 'no file scan yet', noData: 'No data', noDataSpoken: 'scan result not available',
     noErrors: 'No errors', noErrorsSpoken: 'no YAML syntax errors',
     errors: n => ycPlural(n, false, ['error', 'errors']), errorsSpoken: n => ycPlural(n, false, ['file with a YAML syntax error', 'files with a YAML syntax error']),
@@ -1500,7 +1599,7 @@ const YC_WORDS = {
     filesTop: n => ycPlural(n, false, ['top-level file', 'top-level files']),
     filesTopSpoken: n => `${ycPlural(n, false, ['top-level file', 'top-level files'])} checked, included files not checked`,
     checked: 'checked' },
-  pl: { name: 'YAML Checker', loading: 'Wczytywanie…', unavailable: 'Niedostępna', notLoaded: 'YAML Checker nie jest załadowany', notSetUp: 'Nieskonfigurowane', notSetUpSpoken: 'integracja YAML Checker nie jest skonfigurowana',
+  pl: { name: 'YAML Checker', loading: 'Wczytywanie…', unavailable: 'Niedostępna', disabled: 'Wyłączony', stateLines: { starting: 'Home Assistant się uruchamia', not_loaded: 'YAML Checker nie jest załadowany', disabled: 'YAML Checker jest wyłączony', absent: 'Integracja nie jest skonfigurowana', entities_off: 'Jego encje są wyłączone' }, notSetUp: 'Nieskonfigurowane', notSetUpSpoken: 'integracja YAML Checker nie jest skonfigurowana',
     notChecked: 'Jeszcze nie sprawdzono', notCheckedSpoken: 'jeszcze nie skanowano plików', noData: 'Brak danych', noDataSpoken: 'wynik skanu jest niedostępny',
     noErrors: 'Bez błędów', noErrorsSpoken: 'bez błędów składni YAML',
     errors: n => ycPlural(n, true, ['błąd', 'błędy', 'błędów']), errorsSpoken: n => `${ycPlural(n, true, ['plik', 'pliki', 'plików'])} z błędem składni YAML`,
@@ -1530,11 +1629,19 @@ function ycSummary(hass, options = {}) {
   const actions = Array.isArray(options.actions) ? options.actions : [];
   const idleIcon = 'mdi:file-code-outline';
   if (!hass?.states) return { icon: idleIcon, name, value: w.loading, secondary: '', parts: [], state: 'idle', actions: [], detail: w.loading, short: { text: '…', icon: idleIcon } };
-  if (ycNotLoaded(hass)) {
-    // No action: nothing would answer it. Compact has room for the whole sentence.
-    const detail = ycNotLoadedText(hass, ycLanguage(hass) === 'pl'), icon = 'mdi:alert-circle-outline';
-    const parts = options.compact ? [] : [{ kind: 'error', text: w.notLoaded }];
-    return { icon, name, value: w.unavailable, secondary: parts.map(part => part.text).join(''), notice: detail, parts, state: 'error', actions: [], detail, short: { text: '—', icon } };
+  const integration = ycIntegration(hass);
+  if (integration === 'asking' || integration === 'unknown') {
+    const value = integration === 'asking' ? w.loading : w.noData;
+    return { icon: idleIcon, name, value, secondary: '', parts: [], state: 'idle', actions: [], detail: integration === 'asking' ? w.loading : w.noDataSpoken, short: { text: integration === 'asking' ? '…' : '—', icon: idleIcon } };
+  }
+  if (integration) {
+    // Compact has room for the whole sentence. Check now works only when the integration runs.
+    const broken = integration === 'not_loaded', icon = broken ? 'mdi:alert-circle-outline' : idleIcon;
+    const detail = ycStateText(hass, integration, ycLanguage(hass) === 'pl');
+    const parts = options.compact ? [] : [{ kind: broken ? 'error' : 'info', text: w.stateLines[integration] }];
+    const value = { starting: w.loading, not_loaded: w.unavailable, disabled: w.disabled, absent: w.notSetUp, entities_off: w.noData }[integration];
+    return { icon, name, value, secondary: parts.map(part => part.text).join(''), notice: detail, parts, state: broken ? 'error' : 'idle',
+      actions: integration === 'entities_off' ? actions : [], detail, short: { text: integration === 'starting' ? '…' : '—', icon } };
   }
   const data = ycSummaryData(hass);
   if (data.source === 'none') {
@@ -2305,7 +2412,7 @@ const YC_TAB_ROWS_CSS = `
 // the small sizes: "No errors · 54 files · checked 03:17") before a new scan
 // is run here. Entity states only; nothing without the integration's entities.
 function ycLastScanText(hass) {
-  if (!hass?.states || ycSummaryData(hass).source !== 'entities' || ycNotLoaded(hass)) return '';
+  if (!hass?.states || ycSummaryData(hass).source !== 'entities' || ycIntegration(hass)) return '';
   const summary = ycSummary(hass);
   if (summary.state === 'idle' && !summary.parts.length) return '';
   return [summary.value, summary.secondary].filter(Boolean).join(' · ');
@@ -2318,11 +2425,11 @@ function ycLastScanLine(hass, language) {
   return `<div class="yc-last-scan" data-yc-last-scan data-state="${state}" role="status" style="margin:0 0 12px;font-size:13px;line-height:1.5;color:var(--secondary-text-color,#64748b);overflow-wrap:anywhere"><strong style="font-weight:600;color:var(--primary-text-color,inherit)">${label}:</strong> <span data-yc-last-scan-text>${_esc(text)}</span></div>`;
 }
 
-// Above the tabs of the full card: the integration is not loaded, an entity of
-// the card's YAML is missing. The other tabs keep working.
+// Above the tabs of the full card: why the integration gives nothing, an entity
+// of the card's YAML is missing. The other tabs keep working.
 function ycStatusLines(card) {
-  const missing = ycMissing(card);
-  return (ycNotLoaded(card._hass) ? `<div class="error-box" data-yc-not-loaded role="status" style="margin:12px 20px 0">⚠️ ${_esc(ycNotLoadedText(card._hass, card._lang === 'pl'))}</div>` : '')
+  const missing = ycMissing(card), state = ycFullState(card._hass), broken = state === 'not_loaded';
+  return (state ? `<div class="${broken ? 'error-box' : 'info-box'}" ${broken ? 'data-yc-not-loaded' : `data-yc-state="${state}"`} role="status" style="margin:12px 20px 0">${broken ? '⚠️' : 'ℹ️'} ${_esc(ycStateText(card._hass, state, card._lang === 'pl'))}</div>` : '')
     + (missing ? `<p class="error-box" data-yc-missing role="status" style="margin:12px 20px 0">⚠️ ${_esc(missing.long)}</p>` : '');
 }
 
@@ -2781,9 +2888,10 @@ class HAYamlChecker extends HTMLElement {
     if (boundary) this._reportConnectionEpoch++;
     if (this._isSmall()) {
       // Small sizes read entity states only: no theme reads, no connection
-      // listeners and no request of any kind.
+      // listeners and no request, except why there are no entities (ycAskEntry).
       if (hass?.language) this._lang = hass.language.startsWith('pl') ? 'pl' : 'en';
       this._hass = hass;
+      ycAskEntry(this);
       if (this._fullDialog?.isConnected) this._fullDialog.hass = hass; else this._fullDialog = null;
       if (hass && this.isConnected) this._renderSmall();
       return;
@@ -2795,6 +2903,7 @@ class HAYamlChecker extends HTMLElement {
 
     if (hass?.language) this._lang = hass.language.startsWith('pl') ? 'pl' : 'en';
     this._hass = hass;
+    ycAskEntry(this);
     this._listenReportConnection(this.isConnected ? hass?.connection : null);
     if (previousLanguage !== this._lang) { this._yamlReports.cancelPending(); this._reportRevision++; this._exportDialog?.contextChanged(); }
     if (boundary) this._exportDialog?.contextChanged();
@@ -3219,6 +3328,7 @@ class HAYamlChecker extends HTMLElement {
     this._renderSmall();
     let failure = null;
     try { await hass.callService(YC_DOMAIN, 'scan', {}); } catch (error) { failure = error || {}; }
+    if (this._isNotLoaded(failure)) ycForgetEntry(hass);
     // Another user, role or connection now: the answer is not theirs.
     if (epoch !== this._requestEpoch) return;
     this._smallScanBusy = false;
@@ -3340,6 +3450,7 @@ class HAYamlChecker extends HTMLElement {
   }
 
   connectedCallback() {
+    if (this._hass) ycAskEntry(this);
     if (this._isSmall()) {
       if (this._hass) this._renderSmall();
       return;
@@ -3374,7 +3485,15 @@ class HAYamlChecker extends HTMLElement {
     return error?.code === 'not_loaded' || (error?.translation_key === 'not_loaded' && error?.translation_domain === YC_DOMAIN);
   }
 
-  _notLoadedMessage() { return ycNotLoadedText(this._hass, this._lang === 'pl'); }
+  _notLoadedMessage() { return ycStateText(this._hass, ycFullState(this._hass) || 'not_loaded', this._lang === 'pl'); }
+
+  _askEntry() { ycAskEntry(this); }
+
+  // Never sets hass: an answer must not start the next question.
+  _entryAnswered() {
+    if (this._isSmall()) this._renderSmall();
+    else if (this._firstRender) this._updateLastScan();
+  }
 
   // Home Assistant's own words (English, or a template's): only for a labelled detail.
   _errorDetail(error) {
@@ -3726,6 +3845,7 @@ class HAYamlChecker extends HTMLElement {
           if (!context.current()) return;
           // File syntax stays unknown when the parser cannot run.
           notLoaded = this._isNotLoaded(error);
+          if (notLoaded) ycForgetEntry(this._hass);
           if (!notLoaded) syntaxCause = error || {};
         }
       }
@@ -3831,6 +3951,7 @@ class HAYamlChecker extends HTMLElement {
     } catch (error) {
       if (!context.current() || sequence !== this._pasteCheckSeq) return;
       const unsupported = ['unauthorized', 'unknown_command'].includes(error?.code);
+      if (this._isNotLoaded(error)) ycForgetEntry(this._hass);
       this._pasteSyntax = this._isNotLoaded(error) ? { status: 'unavailable', reason: 'not_loaded' }
         : { status: unsupported ? 'unsupported' : 'unavailable' };
     }
@@ -4518,7 +4639,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     return `
       ${r.error ? `<div class="error-box">⚠️ ${this._t.partialError}: ${this._esc(r.cause ? this._errorMessage(r.cause) : r.error)}</div>` : ''}
       ${r.syntaxCause ? `<div class="error-box" data-syntax-error role="status">⚠️ ${this._lang === 'pl' ? 'Nie sprawdzono składni plików.' : 'File syntax was not checked.'} ${this._esc(this._errorMessage(r.syntaxCause))}</div>` : ''}
-      ${r.notLoaded && !ycNotLoaded(this._hass) ? `<div class="error-box" data-not-loaded role="status">⚠️ ${this._esc(this._notLoadedMessage())}</div>` : ''}
+      ${r.notLoaded && !ycFullState(this._hass) ? `<div class="error-box" data-not-loaded role="status">⚠️ ${this._esc(this._notLoadedMessage())}</div>` : ''}
       ${r.haVersion ? `
         <div class="stats-grid system-stats">
           <div class="stat-card"><div class="stat-value">${this._esc(r.haVersion)}</div><div class="stat-label">${this._t.haVersion}</div></div>
@@ -4689,7 +4810,7 @@ ${_RESPONSIVE_CONTROL_CSS}
         ? (this._lang === 'pl' ? 'Składnia YAML niezweryfikowana: tekst ma ponad 20 000 elementów YAML, więc parser HA go nie sprawdził. Sprawdź plik w zakładce Pliki.'
           : 'YAML syntax not verified: the text has over 20,000 YAML elements, so the HA parser did not check it. Check the file in the Files tab.')
       : syntax?.reason === 'not_loaded'
-        ? `${this._lang === 'pl' ? 'Składnia YAML niezweryfikowana.' : 'YAML syntax not verified.'}${ycNotLoaded(this._hass) ? '' : ` ${this._notLoadedMessage()}`}`
+        ? `${this._lang === 'pl' ? 'Składnia YAML niezweryfikowana.' : 'YAML syntax not verified.'}${ycFullState(this._hass) ? '' : ` ${this._notLoadedMessage()}`}`
       : (this._lang === 'pl' ? 'Składnia YAML niezweryfikowana' : 'YAML syntax not verified');
     return `
       <div class="tab-pane active" data-tab="paste-validate">

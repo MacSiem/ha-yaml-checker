@@ -6,19 +6,23 @@ the previous scan. When a file has a new error it creates one Home Assistant
 notification (always the same id, so there is never more than one) with the
 number of files and where an administrator sees which ones. It disappears by
 itself when a scan finds no syntax errors. The files already announced are kept in a
-small Store, so the same errors are not announced again.
+small Store, so the same errors are not announced again. An announced file that
+a scan could not check is neither corrected nor new.
 
 An error that outlives a restart of Home Assistant comes back on screen
-without a message to phones. A notification the user closed stays closed until
-the errors are gone or a file has a new one; Home Assistant clearing up while
+without a message to phones. A notification the user closed is shown again only
+while another file has an error; Home Assistant clearing up while
 it stops, and our own removal, are not that. When some files are correct again
 and none is new, or the language changed, the text is replaced quietly.
 
 Optionally the same text goes to notify services an administrator chose in
-the integration options. Each one is on its own: one that is not registered
-yet gets the message when it is, one that fails or does not answer is tried
-again later while the errors last, and none stops the others. Memory that
-cannot be written never stops a message.
+the integration options, each on its own and in the background. One that is
+not registered yet gets the message when it is. One that fails or does not
+answer is tried three more times (RETRY_AFTER), then left alone until its
+service goes away and comes back or there is a new error: it may have delivered
+the message and still report an error. A message on its way during a reload is
+not sent again; its result goes to the reloaded integration. Memory that cannot
+be written never stops a message.
 
 Every user, household members included, sees Home Assistant notifications, so
 the text carries a count only: no file names, lines or file contents. Those
@@ -27,11 +31,13 @@ stay in the administrator-only panel, card tab, action and diagnostics.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 import logging
 import time
 from typing import Any
 
 from .const import DOMAIN, PANEL_URL_PATH
+from .syntax import ROOT_FILE, error_files
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,13 +49,15 @@ NOTIFICATION_ID = f"{DOMAIN}_syntax_errors"
 TEST_NOTIFICATION_ID = f"{DOMAIN}_notification_test"
 STORE_KEY = f"{DOMAIN}.notifications"
 STORE_VERSION = 1
-ROOT_FILE = "configuration.yaml"
-# A phone that failed is tried again after these seconds, then at the last interval.
+# A phone that failed is tried again after these seconds, then no more.
 RETRY_AFTER = (300, 900, 3600)
 SEND_TIMEOUT = 30
+_NOT_TRIED = {"failures": 0, "at": None}
 # hass.data: (title, message) of our notification on screen. Outlives a reload,
 # not a restart, as Home Assistant's notifications do.
 SHOWN = f"{DOMAIN}_notification_shown"
+# hass.data: _Shared, for messages on their way while the integration reloads.
+SHARED = f"{DOMAIN}_notification_sending"
 # notify.send_message needs a notify entity; persistent_notification is sent anyway.
 NOT_A_PHONE = {"send_message", "persistent_notification"}
 
@@ -110,21 +118,6 @@ def notify_services(hass, saved=()) -> list[str]:
     return sorted((available - NOT_A_PHONE) | set(saved))
 
 
-def failures(result: dict[str, Any] | None) -> list[dict[str, Any]] | None:
-    """Files with a syntax error, in scan order; None when the scan says nothing about errors.
-
-    A scan that could not read configuration.yaml checked nothing: the errors
-    are unknown, not gone.
-    """
-    rows = [row for row in (result or {}).get("files", []) if isinstance(row, dict)]
-    failing = [row for row in rows if row.get("status") == "fail" and isinstance(row.get("file"), str)]
-    if failing:
-        return failing
-    if not any(row.get("file") == ROOT_FILE and row.get("status") == "pass" for row in rows):
-        return None
-    return []
-
-
 def texts(failing: list[dict[str, Any]], lang: str, *, panel: bool = True) -> tuple[str, str]:
     """Title and message with the number of failing files only, never their names or lines."""
     words = TEXT[lang]
@@ -138,22 +131,33 @@ async def async_deliver(hass, title: str, message: str, services: list[str], per
     """HA notification plus each chosen notify service; one failing service never stops the others."""
     from homeassistant.components import persistent_notification  # noqa: PLC0415
 
-    delivered, skipped = [], []
     persistent_notification.async_create(hass, message, title=title, notification_id=persistent_id)
-    delivered.append("persistent_notification")
+    present = [service for service in services if hass.services.has_service("notify", service)]
+    errors = dict(zip(present, await asyncio.gather(
+        *(_async_call(hass, service, title, message) for service in present)), strict=True))
+    delivered, skipped = ["persistent_notification"], []
     for service in services:
-        if not hass.services.has_service("notify", service):
-            _LOGGER.warning("YAML Checker: notify.%s is not available; skipped", service)
-            skipped.append(f"notify.{service}")
-            continue
-        try:
-            async with asyncio.timeout(SEND_TIMEOUT):
-                await hass.services.async_call("notify", service, {"title": title, "message": message}, blocking=True)
+        if service in errors and errors[service] is None:
             delivered.append(f"notify.{service}")
-        except Exception as err:  # noqa: BLE001 - one phone must not stop the others
-            _LOGGER.warning("YAML Checker: could not send to notify.%s: %s", service, err)
-            skipped.append(f"notify.{service}")
+            continue
+        skipped.append(f"notify.{service}")
+        if service in errors:
+            _LOGGER.warning("YAML Checker: could not send to notify.%s: %s", service, errors[service])
+        else:
+            _LOGGER.warning("YAML Checker: notify.%s is not available; skipped", service)
     return {"delivered": delivered, "skipped": skipped}
+
+
+async def _async_call(hass, service: str, title: str, message: str) -> str | None:
+    """None when the service took the message, otherwise what went wrong."""
+    try:
+        async with asyncio.timeout(SEND_TIMEOUT):
+            await hass.services.async_call("notify", service, {"title": title, "message": message}, blocking=True)
+    except TimeoutError:
+        return "no answer"
+    except Exception as err:  # noqa: BLE001 - one phone must not stop the others
+        return str(err) or type(err).__name__
+    return None
 
 
 async def async_send_test(hass, config: dict[str, Any]) -> dict[str, list[str]]:
@@ -180,16 +184,55 @@ def async_withdraw(hass) -> None:
     _persistent().async_dismiss(hass, NOTIFICATION_ID)
 
 
-def _clean_memory(data) -> tuple[list[str], bool, dict[str, dict[str, Any]]]:
-    """(files announced, closed by the user, phones still waiting) from the stored memory.
+@dataclass(slots=True)
+class _Sending:
+    """One call to a notify service that has not been accounted for yet."""
+
+    round: int  # the announcement its text belongs to
+    gone: bool = False  # the service went away meanwhile
+    done: bool = False
+    error: str | None = None
+
+
+@dataclass(slots=True)
+class _Shared:
+    round: int = 0  # counts announcements of new errors
+    sending: dict[str, _Sending] = field(default_factory=dict)
+    notifier: Any = None  # the loaded ErrorNotifier, None while there is none
+
+
+def _hand_over(hass, shared: _Shared, service: str) -> None:
+    """Give a finished call to the loaded notifier; without one it waits for the next."""
+    if shared.notifier is not None:
+        hass.async_create_task(shared.notifier.async_sent(service), f"{DOMAIN}_notify_result")
+
+
+async def _async_send(hass, shared: _Shared, service: str, sending: _Sending, title: str, message: str) -> None:
+    try:
+        sending.error = await _async_call(hass, service, title, message)
+    except asyncio.CancelledError:
+        if shared.sending.get(service) is sending:
+            del shared.sending[service]
+        raise
+    sending.done = True
+    _hand_over(hass, shared, service)
+
+
+def _clean_memory(data) -> tuple[list[str], list[str], list[str], dict[str, dict[str, Any]]]:
+    """(files announced, blocked, files the user closed, phones still waiting) from the stored memory.
 
     {"version": 1, "notified": [config-relative file names]}, and only when
-    needed "dismissed": true and "pending": {service: {"failures", "at"}}.
+    needed "blocked": [names] (see error_files; otherwise the announced files),
+    "dismissed": [names] and "pending": {service: {"failures", "at"}}.
     5.4.3 wrote and reads the first two keys only.
     """
     if not isinstance(data, dict) or data.get("version") != STORE_VERSION or not isinstance(data.get("notified"), list):
-        return [], False, {}
+        return [], [], [], {}
     files = sorted({item for item in data["notified"] if isinstance(item, str)})
+    if not files:
+        return [], [], [], {}
+    blocked = data.get("blocked")
+    blocked = sorted({item for item in blocked if isinstance(item, str)}) if isinstance(blocked, list) else files
     pending = {}
     stored = data.get("pending")
     for service, state in (stored.items() if isinstance(stored, dict) else ()):
@@ -197,7 +240,9 @@ def _clean_memory(data) -> tuple[list[str], bool, dict[str, dict[str, Any]]]:
             count, at = state.get("failures"), state.get("at")
             pending[service] = {"failures": count if type(count) is int and count >= 0 else 0,
                                 "at": float(at) if type(at) in (int, float) else None}
-    return files, bool(files) and data.get("dismissed") is True, pending if files else {}
+    closed = data.get("dismissed")
+    closed = sorted({item for item in closed if item in files}) if isinstance(closed, list) else []
+    return files, blocked, closed, pending
 
 
 class ErrorNotifier:
@@ -206,13 +251,16 @@ class ErrorNotifier:
     def __init__(self, hass, store, options, *, panel: bool = True, clock=time.time) -> None:
         self.hass, self._store, self.panel, self._clock = hass, store, panel, clock
         self.config = notification_config(options)
+        self._shared: _Shared = hass.data.setdefault(SHARED, _Shared())
         self._notified: list[str] = []
-        self._dismissed = False
+        self._blocked: list[str] = []
+        # Files on the notification the user closed; shown again only with another one.
+        self._dismissed: list[str] = []
         self._pending: dict[str, dict[str, Any]] = {}
-        # Rows of the last scan with errors; None until a scan of this run found some.
-        self._failing: list[dict[str, Any]] | None = None
+        # The last scan of this run found errors: only then phones get a message.
+        self._confirmed = False
         self._active = True
-        self._stopped = hass.loop.create_future()
+        self._saved: Any = None
         self._lock, self._save_lock = asyncio.Lock(), asyncio.Lock()
         self._unsubscribe: list = []
         self._cancel_retry = None
@@ -224,9 +272,13 @@ class ErrorNotifier:
         except Exception:  # noqa: BLE001 - worst case the current errors are announced again
             _LOGGER.warning("YAML Checker: notification memory unreadable; starting empty")
             data = None
-        self._notified, self._dismissed, pending = _clean_memory(data)
+        self._saved = data
+        self._notified, self._blocked, self._dismissed, pending = _clean_memory(data)
         self._pending = {name: state for name, state in pending.items() if name in self.config["notify_services"]}
         self._listen()
+        self._shared.notifier = self
+        for service in list(self._shared.sending):
+            self._account(service)  # finished during the reload
         if SHOWN in self.hass.data and not self.hass.is_stopping and not _on_screen(self.hass):
             # Closed while the integration was reloading.
             self._closed_by_user()
@@ -250,23 +302,43 @@ class ErrorNotifier:
             if event.data.get("domain") == "notify" and event.data.get("service") in self._pending:
                 self._retry_now()
 
+        @callback
+        def _on_service_gone(event) -> None:
+            service = event.data.get("service")
+            if event.data.get("domain") != "notify" or service not in self._pending or self.hass.is_stopping:
+                return
+            if service in self._shared.sending:
+                self._shared.sending[service].gone = True
+            self._start_over(service)
+
         self._unsubscribe.append(self.hass.bus.async_listen("service_registered", _on_service))
+        self._unsubscribe.append(self.hass.bus.async_listen("service_removed", _on_service_gone))
 
     def _closed_by_user(self) -> None:
         self.hass.data.pop(SHOWN, None)
-        if self._notified and not self._dismissed:
-            self._dismissed = True
+        if self._dismissed != self._notified:
+            self._dismissed = list(self._notified)
             # At once: a restart may come before the next scan.
             self.hass.async_create_task(self._save(), f"{DOMAIN}_notification_closed")
 
+    def _start_over(self, service: str) -> None:
+        """The service is gone: when it is back it gets the message at once."""
+        if self._pending[service] != _NOT_TRIED:
+            self._pending[service] = dict(_NOT_TRIED)
+            self.hass.async_create_task(self._save(), f"{DOMAIN}_notify_gone")
+
     async def async_stop(self) -> None:
-        """Unloaded: nothing is shown, sent or stored any more once this returns."""
+        """Unloaded: nothing is shown, sent or stored any more once this returns.
+
+        A message on its way is neither stopped nor waited for: it may be the
+        very thing that asked for the reload.
+        """
         self._active = False
+        if self._shared.notifier is self:
+            self._shared.notifier = None
         while self._unsubscribe:
             self._unsubscribe.pop()()
         self._drop_retry()
-        if not self._stopped.done():
-            self._stopped.set_result(None)
         async with self._lock, self._save_lock:
             pass
 
@@ -276,8 +348,10 @@ class ErrorNotifier:
 
     def _memory(self) -> dict[str, Any]:
         data: dict[str, Any] = {"version": STORE_VERSION, "notified": list(self._notified)}
+        if self._notified and self._blocked != self._notified:
+            data["blocked"] = list(self._blocked)
         if self._dismissed:
-            data["dismissed"] = True
+            data["dismissed"] = list(self._dismissed)
         if self._pending:
             data["pending"] = {name: dict(state) for name, state in self._pending.items()}
         return data
@@ -286,21 +360,26 @@ class ErrorNotifier:
         if not self._active:
             return
         async with self._save_lock:
+            memory = self._memory()
+            if memory == self._saved:
+                return
             try:
-                await self._store.async_save(self._memory())
+                await self._store.async_save(memory)
+                self._saved = memory
             except Exception:  # noqa: BLE001 - e.g. a full disk; the message matters more
                 _LOGGER.warning("YAML Checker: notification memory could not be stored", exc_info=True)
 
     async def _forget(self) -> None:
         async_withdraw(self.hass)
         self._drop_retry()
-        before = self._memory()
-        self._notified, self._dismissed, self._pending, self._failing = [], False, {}, None
-        if before != self._memory():
+        had_memory = bool(self._notified)
+        self._notified, self._blocked, self._dismissed, self._pending = [], [], [], {}
+        self._confirmed = False
+        if had_memory or self._saved is not None:
             await self._save()
 
     async def async_evaluate(self, result: dict[str, Any] | None) -> bool:
-        """Returns True when new errors were announced."""
+        """Returns True when new errors were announced. Does not wait for phones."""
         async with self._lock:
             if not self._active:
                 return False
@@ -309,78 +388,101 @@ class ErrorNotifier:
                 # later announces the errors that are there at that moment.
                 await self._forget()
                 return False
-            failing = failures(result)
-            if failing is None:
+            failing, unchecked, blocked = error_files(result, self._notified, self._blocked)
+            self._confirmed = bool(failing)
+            if not failing and not unchecked:
+                # A scan that could not read configuration.yaml says nothing.
+                rows = (result or {}).get("files", [])
+                if any(row.get("file") == ROOT_FILE and row.get("status") == "pass" for row in rows):
+                    await self._forget()
                 return False
-            if not failing:
-                await self._forget()
-                return False
-            before = self._memory()
-            files = sorted({row["file"] for row in failing})
-            new = bool(set(files) - set(self._notified))
-            self._notified, self._failing = files, failing
+            new = bool(failing - set(self._notified))
+            self._notified = sorted(failing | unchecked)
+            if not unchecked:
+                self._blocked = sorted(blocked)
+            self._dismissed = [name for name in self._dismissed if name in self._notified]
             if new:
-                self._dismissed = False
-                self._pending = {name: {"failures": 0, "at": None} for name in self.config["notify_services"]}
-            if not self._dismissed:
+                self._shared.round += 1
+                self._pending = {name: dict(_NOT_TRIED) for name in self.config["notify_services"]}
+            if self._dismissed != self._notified:
                 self._show()
-            if before != self._memory():
-                await self._save()
-            await self._send_pending()
+            elif SHOWN in self.hass.data:
+                # The new error is corrected; the user has closed the rest before.
+                async_withdraw(self.hass)
+            # Before sending, so a restart in the middle neither repeats nor loses it.
+            await self._save()
+            self._send_pending()
             return new
+
+    def _texts(self) -> tuple[str, str]:
+        return texts([{"file": name} for name in self._notified], language(self.hass), panel=self.panel)
 
     def _show(self) -> None:
         """Create, bring back after a restart or replace a changed text. Never phones."""
-        title, message = texts(self._failing, language(self.hass), panel=self.panel)
+        title, message = self._texts()
         if self.hass.data.get(SHOWN) != (title, message):
             self.hass.data[SHOWN] = (title, message)
             _persistent().async_create(self.hass, message, title=title, notification_id=NOTIFICATION_ID)
 
-    async def _send_pending(self) -> None:
-        """Only phones that have not got the message yet."""
+    def _send_pending(self) -> None:
+        """Start a call to every phone that is due; none waits for another."""
+        # Without errors in the last scan of this run it is not known whether they last.
+        if not self._active or not self._confirmed:
+            return
+        from homeassistant.core import CoreState  # noqa: PLC0415
+
         for service, state in list(self._pending.items()):
-            now = self._clock()
-            # A time further away than the longest interval means the clock was changed.
-            if state["at"] is not None and now < state["at"] <= now + RETRY_AFTER[-1]:
+            if service in self._shared.sending:
                 continue
             if not self.hass.services.has_service("notify", service):
                 self._report(service, "notify.%s is not available; it gets the message when it is back", service)
+                # While Home Assistant starts it is only not there yet.
+                if self.hass.state is CoreState.running:
+                    self._start_over(service)
                 continue
-            error = await self._send(service)
-            if not self._active:
-                return
-            if error is None:
-                self._reported.discard(service)
-                self._pending.pop(service, None)
-            else:
-                self._report(service, "could not send to notify.%s: %s; trying again later", service, error)
-                delay = RETRY_AFTER[min(state["failures"], len(RETRY_AFTER) - 1)]
-                self._pending[service] = {"failures": state["failures"] + 1, "at": now + delay}
-            await self._save()
+            now = self._clock()
+            # A time further away than the longest interval means the clock was changed.
+            if state["failures"] > len(RETRY_AFTER) or (
+                    state["at"] is not None and now < state["at"] <= now + RETRY_AFTER[-1]):
+                continue
+            sending = self._shared.sending[service] = _Sending(self._shared.round)
+            self.hass.async_create_background_task(
+                _async_send(self.hass, self._shared, service, sending, *self._texts()), f"{DOMAIN}_notify_{service}")
         self._plan_retry()
 
-    async def _send(self, service: str) -> str | None:
-        """None when the service took the message, otherwise what went wrong."""
-        title, message = texts(self._failing, language(self.hass), panel=self.panel)
+    async def async_sent(self, service: str) -> None:
+        async with self._lock:
+            active = self._active
+            if active:
+                self._account(service)
+                await self._save()
+                self._send_pending()
+        if not active:
+            # Unloaded meanwhile: the result belongs to the next one.
+            _hand_over(self.hass, self._shared, service)
 
-        async def _call() -> str | None:
-            try:
-                async with asyncio.timeout(SEND_TIMEOUT):
-                    await self.hass.services.async_call(
-                        "notify", service, {"title": title, "message": message}, blocking=True)
-            except TimeoutError:
-                return "no answer"
-            except Exception as err:  # noqa: BLE001 - one phone must not stop the others
-                return str(err) or type(err).__name__
-            return None
-
-        task = self.hass.async_create_background_task(_call(), f"{DOMAIN}_notify")
-        # An unload does not wait for a phone. The call ends on its own: it may
-        # be the very thing that asked for the reload.
-        await asyncio.wait({task, self._stopped}, return_when=asyncio.FIRST_COMPLETED)
-        if not task.done() or task.cancelled():
-            return "interrupted"
-        return task.result()
+    def _account(self, service: str) -> None:
+        """Remember the result of a finished call."""
+        sending = self._shared.sending.get(service)
+        if sending is None or not sending.done:
+            return
+        del self._shared.sending[service]
+        state = self._pending.get(service)
+        # No longer chosen or needed, or written before the newest error, which is still to be sent.
+        if state is None or sending.round != self._shared.round:
+            return
+        if sending.error is None:
+            self._reported.discard(service)
+            del self._pending[service]
+            return
+        self._report(service, "could not send to notify.%s: %s", service, sending.error)
+        if sending.gone:
+            return
+        failures = state["failures"] + 1
+        delay = RETRY_AFTER[failures - 1] if failures <= len(RETRY_AFTER) else None
+        self._pending[service] = {"failures": failures, "at": None if delay is None else self._clock() + delay}
+        if delay is None:
+            _LOGGER.warning("YAML Checker: gave up sending to notify.%s until it is back or there is a new error", service)
 
     def _report(self, service: str, message: str, *args) -> None:
         if service not in self._reported:
@@ -394,7 +496,8 @@ class ErrorNotifier:
 
     def _plan_retry(self) -> None:
         self._drop_retry()
-        times = [state["at"] for state in self._pending.values() if state["at"] is not None]
+        times = [state["at"] for service, state in self._pending.items() if state["at"] is not None
+                 and service not in self._shared.sending and self.hass.services.has_service("notify", service)]
         if not times or not self._active:
             return
         from homeassistant.core import callback  # noqa: PLC0415
@@ -413,6 +516,4 @@ class ErrorNotifier:
 
     async def _async_retry(self) -> None:
         async with self._lock:
-            # Without a scan of this run it is not known whether the errors last.
-            if self._active and self._failing:
-                await self._send_pending()
+            self._send_pending()
