@@ -5,10 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import logging
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntry
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.const import Platform
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
@@ -16,7 +17,7 @@ import homeassistant.helpers.config_validation as cv
 
 from . import frontend, services, websocket_api
 from .coordinator import ISSUE_IDS, LAST_SCAN_STORE_KEY, LAST_SCAN_STORE_VERSION, ScanCoordinator
-from .notifications import NOTIFICATION_ID, STORE_KEY, STORE_VERSION, ErrorNotifier
+from .notifications import STORE_KEY, STORE_VERSION, ErrorNotifier, async_withdraw
 from .const import CONF_DAILY_SCAN, CONF_SHOW_PANEL, DAILY_SCAN_TIME, DEFAULT_DAILY_SCAN, DEFAULT_SHOW_PANEL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,10 +51,27 @@ def _delete_retired_issues(hass: HomeAssistant) -> None:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
+@callback
+def _async_withdraw(hass: HomeAssistant) -> None:
+    """Disabled or removed: nothing scans any more, so nothing stays on screen."""
+    async_withdraw(hass)
+    for issue_id in ISSUE_IDS:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     _delete_retired_issues(hass)
     services.async_setup_services(hass)
     websocket_api.async_register(hass)
+
+    @callback
+    def _entry_changed(_change, entry: ConfigEntry) -> None:
+        # Not in async_unload_entry: Home Assistant does not call it for an
+        # entry that failed to load after an earlier run had shown something.
+        if entry.domain == DOMAIN and entry.disabled_by is not None:
+            _async_withdraw(hass)
+
+    async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, _entry_changed)
     return True
 
 
@@ -62,12 +80,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) 
     entry.runtime_data = runtime
     show_panel = entry.options.get(CONF_SHOW_PANEL, DEFAULT_SHOW_PANEL)
     runtime.notifier = ErrorNotifier(hass, Store(hass, STORE_VERSION, STORE_KEY), entry.options, panel=show_panel)
-    await runtime.notifier.async_load()
     runtime.coordinator = ScanCoordinator(hass, Store(hass, LAST_SCAN_STORE_VERSION, LAST_SCAN_STORE_KEY),
                                           runtime.notifier.async_evaluate)
-    await runtime.coordinator.async_restore()
-    runtime.frontend_receipt = await frontend.async_register(hass, show_panel)
     try:
+        await runtime.notifier.async_load()
+        await runtime.coordinator.async_restore()
+        runtime.frontend_receipt = await frontend.async_register(hass, show_panel)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
         # Subscribed last: after a failed setup Home Assistant 2025.2 does not
         # run async_on_unload callbacks, so nothing below may be able to fail.
@@ -83,9 +101,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) 
         entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     except BaseException:
         # Undo only what this attempt created; stored data stays.
-        runtime.coordinator.stop()
+        await runtime.coordinator.async_stop()
+        await runtime.notifier.async_stop()
         await _async_unload_forwarded_platforms(hass, entry)
-        await frontend.async_discard(hass, runtime.frontend_receipt)
+        if runtime.frontend_receipt is not None:
+            await frontend.async_discard(hass, runtime.frontend_receipt)
         runtime.frontend_receipt = None
         raise
     hass.async_create_task(runtime.coordinator.async_scan())
@@ -110,7 +130,8 @@ async def _async_options_updated(hass: HomeAssistant, entry: YAMLCheckerConfigEn
 async def async_unload_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) -> bool:
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-    entry.runtime_data.coordinator.stop()
+    await entry.runtime_data.coordinator.async_stop()
+    await entry.runtime_data.notifier.async_stop()
     await frontend.async_unregister(hass, entry.runtime_data.frontend_receipt)
     entry.runtime_data.frontend_receipt = None
     if entry.disabled_by is not None:
@@ -120,12 +141,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) -> None:
-    from homeassistant.components import persistent_notification
-
-    for issue_id in ISSUE_IDS:
-        ir.async_delete_issue(hass, DOMAIN, issue_id)
+    _async_withdraw(hass)
     _delete_retired_issues(hass)
-    persistent_notification.async_dismiss(hass, NOTIFICATION_ID)
     for key, version in ((STORE_KEY, STORE_VERSION), (LAST_SCAN_STORE_KEY, LAST_SCAN_STORE_VERSION)):
         try:
             await Store(hass, version, key).async_remove()

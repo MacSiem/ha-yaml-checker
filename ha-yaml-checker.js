@@ -1336,6 +1336,7 @@ const YC_LAYOUT_API = createCardLayoutV1();
 const YC_TAG = 'ha-yaml-checker';
 const YC_DOMAIN = 'ha_yaml_checker';
 const YC_TABS = ['config-check', 'entity-validator', 'file-scanner', 'paste-validate', 'template-tester', 'common-issues'];
+const YC_MAX_ROWS = 500;
 const YC_FULL_GRID = { columns: 12, min_rows: 3, min_columns: 6 };
 const YC_SMALL_VARIANTS = ['button', 'tile', 'compact'];
 const YC_LAYOUT = {
@@ -1360,13 +1361,25 @@ const YC_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-f
 .hat-l-line .hat-l-secondary.yc-parts::before{content:none}
 .yc-part{flex:0 0 auto;max-inline-size:100%;min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hat-l-line .yc-part::before,.yc-part+.yc-part::before{content:"·";padding-inline:.35em}
-.yc-part[data-kind=error]{color:color-mix(in srgb,var(--error-color) 70%,var(--primary-text-color));font-weight:600}
+.yc-part[data-kind=error]{color:color-mix(in srgb,var(--error-color) 50%,var(--primary-text-color));font-weight:600}
 .yc-part[data-kind=warn]{color:color-mix(in srgb,var(--warning-color) 45%,var(--primary-text-color));font-weight:600}
 .yc-v-short{display:none;align-items:center;gap:2px;font-weight:600;color:var(--hat-l-state);--mdc-icon-size:16px}
 .hat-l[data-state=idle] .yc-v-short{color:var(--primary-text-color)}
 .yc-v-short ha-icon{display:none;color:var(--hat-l-state)}
+.hat-l[data-variant=button] .hat-l-line,.hat-l[data-variant=tile] .hat-l-line{opacity:1;color:color-mix(in srgb,var(--primary-text-color) 80%,transparent)}
+.hat-l[data-state=ok] .yc-v-short{color:color-mix(in srgb,var(--success-color) 45%,var(--primary-text-color))}
+.hat-l[data-state=warn] .yc-v-short{color:color-mix(in srgb,var(--warning-color) 45%,var(--primary-text-color))}
+.hat-l[data-state=error] .yc-v-short{color:color-mix(in srgb,var(--error-color) 50%,var(--primary-text-color))}
+@container (min-width:141px) and (max-width:239px){[data-yc-missing] .hat-l:not([data-variant=compact]) .hat-l-value{display:none}[data-yc-missing] .hat-l:not([data-variant=compact]) .hat-l-line .hat-l-secondary.yc-parts{display:flex}}
 @container (max-width:140px){.hat-l-line .hat-l-value{display:none}.yc-v-short{display:inline-flex}}
 @container (max-width:90px){.yc-v-short ha-icon{display:inline-flex}}`;
+const YC_READABLE_CSS = `
+/* 5.4.4 readable text */
+:host { --text-secondary: color-mix(in srgb, var(--bento-text-secondary) 75%, var(--bento-text)); }
+.tab-btn.active { color: var(--primary-text) !important; }
+[data-tab="template-tester"] > div > div:last-child { flex-wrap: wrap; }
+.badge { max-width: calc(100% - 6px); box-sizing: border-box; white-space: normal; overflow-wrap: anywhere; }
+/* end 5.4.4 readable text */`;
 const ycLanguage = hass => String(hass?.language || hass?.locale?.language || '').startsWith('pl') ? 'pl' : 'en';
 const ycCount = state => {
   if (!state || typeof state.state !== 'string' || !/^\d+$/.test(state.state)) return null;
@@ -1396,6 +1409,34 @@ function ycEntities(hass) {
     ycEntityIndex.set(registry, index);
   }
   return index;
+}
+
+// The integration is installed but its entry is not loaded (failed, stopped or
+// disabled). Home Assistant then keeps its entities as unavailable + restored;
+// with a disabled entry they leave the registry the card sees, while the
+// component stays listed until the next restart.
+const ycHasKeys = value => { for (const _ in value || {}) return true; return false; };
+function ycNotLoaded(hass) {
+  const index = ycEntities(hass);
+  if (!index || !ycHasKeys(hass.states)) return false;
+  const ids = Object.values(index).filter(Boolean);
+  if (!ids.length) return ycHasKeys(hass.entities) && (hass.config?.components || []).includes(YC_DOMAIN);
+  const own = ids.map(id => hass.states[id]).filter(Boolean);
+  return own.length > 0 && own.every(state => state.state === 'unavailable' && state.attributes?.restored === true);
+}
+const ycLoaded = hass => Object.values(ycEntities(hass) || {}).some(id => id && hass.states?.[id] && hass.states[id].state !== 'unavailable');
+function ycNotLoadedText(hass, pl) {
+  if (hass?.user?.is_admin === true && hass.user.is_active !== false) return pl
+    ? 'YAML Checker nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „YAML Checker” i dodaj ją, włącz albo przeładuj.'
+    : 'YAML Checker is not loaded. In Settings → Devices & services, find “YAML Checker” and add, enable or reload it.';
+  return pl ? 'YAML Checker nie jest załadowany. Poproś administratora o sprawdzenie integracji.'
+    : 'YAML Checker is not loaded. Ask an administrator to check the integration.';
+}
+// Entities named in the card's own YAML that Home Assistant does not have.
+function ycMissing(card) {
+  const hass = card._hass;
+  const missing = YC_LAYOUT_API.missingEntities(card._raw, hass);
+  return missing.length ? YC_LAYOUT_API.missingEntityNotice(missing, { language: card._lang, admin: hass?.user?.is_admin === true }) : null;
 }
 
 // What every household member can read: the integration's entities only.
@@ -1447,7 +1488,7 @@ function ycClock(hass, stamp, now = Date.now()) {
   return '';
 }
 const YC_WORDS = {
-  en: { name: 'YAML Checker', loading: 'Loading…', notSetUp: 'Not set up', notSetUpSpoken: 'the YAML Checker integration is not set up',
+  en: { name: 'YAML Checker', loading: 'Loading…', unavailable: 'Unavailable', notLoaded: 'YAML Checker is not loaded', notSetUp: 'Not set up', notSetUpSpoken: 'the YAML Checker integration is not set up',
     notChecked: 'Not checked yet', notCheckedSpoken: 'no file scan yet', noData: 'No data', noDataSpoken: 'scan result not available',
     noErrors: 'No errors', noErrorsSpoken: 'no YAML syntax errors',
     errors: n => ycPlural(n, false, ['error', 'errors']), errorsSpoken: n => ycPlural(n, false, ['file with a YAML syntax error', 'files with a YAML syntax error']),
@@ -1459,7 +1500,7 @@ const YC_WORDS = {
     filesTop: n => ycPlural(n, false, ['top-level file', 'top-level files']),
     filesTopSpoken: n => `${ycPlural(n, false, ['top-level file', 'top-level files'])} checked, included files not checked`,
     checked: 'checked' },
-  pl: { name: 'YAML Checker', loading: 'Wczytywanie…', notSetUp: 'Nieskonfigurowane', notSetUpSpoken: 'integracja YAML Checker nie jest skonfigurowana',
+  pl: { name: 'YAML Checker', loading: 'Wczytywanie…', unavailable: 'Niedostępna', notLoaded: 'YAML Checker nie jest załadowany', notSetUp: 'Nieskonfigurowane', notSetUpSpoken: 'integracja YAML Checker nie jest skonfigurowana',
     notChecked: 'Jeszcze nie sprawdzono', notCheckedSpoken: 'jeszcze nie skanowano plików', noData: 'Brak danych', noDataSpoken: 'wynik skanu jest niedostępny',
     noErrors: 'Bez błędów', noErrorsSpoken: 'bez błędów składni YAML',
     errors: n => ycPlural(n, true, ['błąd', 'błędy', 'błędów']), errorsSpoken: n => `${ycPlural(n, true, ['plik', 'pliki', 'plików'])} z błędem składni YAML`,
@@ -1489,6 +1530,12 @@ function ycSummary(hass, options = {}) {
   const actions = Array.isArray(options.actions) ? options.actions : [];
   const idleIcon = 'mdi:file-code-outline';
   if (!hass?.states) return { icon: idleIcon, name, value: w.loading, secondary: '', parts: [], state: 'idle', actions: [], detail: w.loading, short: { text: '…', icon: idleIcon } };
+  if (ycNotLoaded(hass)) {
+    // No action: nothing would answer it. Compact has room for the whole sentence.
+    const detail = ycNotLoadedText(hass, ycLanguage(hass) === 'pl'), icon = 'mdi:alert-circle-outline';
+    const parts = options.compact ? [] : [{ kind: 'error', text: w.notLoaded }];
+    return { icon, name, value: w.unavailable, secondary: parts.map(part => part.text).join(''), notice: detail, parts, state: 'error', actions: [], detail, short: { text: '—', icon } };
+  }
   const data = ycSummaryData(hass);
   if (data.source === 'none') {
     return { icon: idleIcon, name, value: w.notSetUp, secondary: '', parts: [], state: 'idle', actions, detail: w.notSetUpSpoken, short: { text: '—', icon: idleIcon } };
@@ -1522,6 +1569,14 @@ function ycSummary(hass, options = {}) {
   const shortNumber = state === 'warn' ? warnings : errors;
   const short = { text: shortNumber !== null ? String(shortNumber) : '—', icon };
   return { icon, name, value, secondary: parts.map(part => part.text).join(' · '), parts, state, actions, detail: spoken.join(', '), short };
+}
+// A missing entity of the card's YAML: the whole sentence in Compact; a button
+// or tile has one line for it and the sentence in the tooltip and label.
+function ycSummaryWithMissing(summary, missing, compact) {
+  if (!missing) return summary;
+  const state = summary.state === 'error' ? 'error' : 'warn', detail = `${summary.detail}. ${missing.long}`;
+  if (compact) return { ...summary, state, detail, notice: [summary.notice, missing.long].filter(Boolean).join(' ') };
+  return { ...summary, state, detail, secondary: missing.line, parts: [{ kind: 'warn', text: missing.line }] };
 }
 // Decorates the module's summary markup: the full breakdown as aria-label and
 // tooltip, the secondary parts as separate items (a part that does not fit is
@@ -2250,7 +2305,7 @@ const YC_TAB_ROWS_CSS = `
 // the small sizes: "No errors · 54 files · checked 03:17") before a new scan
 // is run here. Entity states only; nothing without the integration's entities.
 function ycLastScanText(hass) {
-  if (!hass?.states || ycSummaryData(hass).source !== 'entities') return '';
+  if (!hass?.states || ycSummaryData(hass).source !== 'entities' || ycNotLoaded(hass)) return '';
   const summary = ycSummary(hass);
   if (summary.state === 'idle' && !summary.parts.length) return '';
   return [summary.value, summary.secondary].filter(Boolean).join(' · ');
@@ -2261,6 +2316,14 @@ function ycLastScanLine(hass, language) {
   const label = language === 'pl' ? 'Ostatni skan plików' : 'Last file scan';
   const state = ycSummary(hass).state;
   return `<div class="yc-last-scan" data-yc-last-scan data-state="${state}" role="status" style="margin:0 0 12px;font-size:13px;line-height:1.5;color:var(--secondary-text-color,#64748b);overflow-wrap:anywhere"><strong style="font-weight:600;color:var(--primary-text-color,inherit)">${label}:</strong> <span data-yc-last-scan-text>${_esc(text)}</span></div>`;
+}
+
+// Above the tabs of the full card: the integration is not loaded, an entity of
+// the card's YAML is missing. The other tabs keep working.
+function ycStatusLines(card) {
+  const missing = ycMissing(card);
+  return (ycNotLoaded(card._hass) ? `<div class="error-box" data-yc-not-loaded role="status" style="margin:12px 20px 0">⚠️ ${_esc(ycNotLoadedText(card._hass, card._lang === 'pl'))}</div>` : '')
+    + (missing ? `<p class="error-box" data-yc-missing role="status" style="margin:12px 20px 0">⚠️ ${_esc(missing.long)}</p>` : '');
 }
 
 // ===== Card copy notice (5.4.3) =====
@@ -2419,7 +2482,8 @@ class HAYamlChecker extends HTMLElement {
         tag: typeof item.tag === 'string' ? item.tag.slice(0, 40) : '', target: typeof item.target === 'string' ? item.target : null }));
     const checked = files.filter(row => row.status === 'pass' || row.status === 'fail').length;
     const notCovered = count(result.not_covered?.files);
-    return { graph: true, files, includeProblems: problems, includeNotes: notes, checkedFiles: checked, filesNotCovered: notCovered,
+    return { graph: true, files, includeProblems: problems, includeNotes: notes,
+      includeProblemsTotal: Math.max(problems.length, result.include_problems?.length || 0), includeNotesTotal: Math.max(notes.length, result.include_notes?.length || 0), checkedFiles: checked, filesNotCovered: notCovered,
       outsideGraph: count(result.not_covered?.outside_include_graph), includeReferences: count(result.not_covered?.include_references) };
   }
 
@@ -2756,6 +2820,13 @@ class HAYamlChecker extends HTMLElement {
   _updateLastScan() {
     const root = this.shadowRoot;
     if (!root.querySelector('.card')) return;
+    // Loaded again: what an earlier check said about it is no longer true.
+    let changed = ycStatusLines(this) !== this._statusLines;
+    if (ycLoaded(this._hass)) {
+      if (this._scanResult?.notLoaded) { this._scanResult = null; this._invalidateReportSource('files'); changed = true; }
+      if (this._pasteSyntax?.reason === 'not_loaded') { this._pasteSyntax = this._pasteErrors = this._pasteValidatedValue = null; this._invalidateReportSource('paste'); changed = true; }
+    }
+    if (changed) { this._render(); return; }
     const text = ycLastScanText(this._hass);
     const node = root.querySelector('[data-yc-last-scan]');
     if (!text) { node?.remove(); return; }
@@ -2782,8 +2853,10 @@ class HAYamlChecker extends HTMLElement {
     } catch (e) {}
   }
 
+  // Built once: checks and renders read it for every row.
   get _t() {
-    const T = {
+    if (this._texts) return this._texts[this._lang] || this._texts.en;
+    const T = this._texts = {
       pl: {
         lineCountLabel: "Liczba linii:",
         exampleSun: "słońce",
@@ -2874,7 +2947,7 @@ class HAYamlChecker extends HTMLElement {
         executingTemplate: "Wykonywanie szablonu…",
         result: "Wynik",
         executeTemplate: "Wykonaj szablon",
-        locale: (this._lang === 'pl' ? 'pl-PL' : 'en-US'),
+        locale: 'pl-PL',
         guideTabLabel: "📖 Poradnik",
         automationsDesc: "Automatyzacje",
         brokenRefsTitle: "Uszkodzone referencje",
@@ -2885,7 +2958,6 @@ class HAYamlChecker extends HTMLElement {
         clickToScanSystem: "Kliknij przycisk, aby przeskanować system",
         partialError: "Niepełny wynik",
         critical: "ważny",
-        fileHint: 'To check file contents use: Paste & Validate or HA File Editor addon.',
         moreCount: "…i jeszcze {count}",
         entitiesWithoutFriendlyName: "Encje bez friendly_name",
         entitiesInHA: 'Encji w HA',
@@ -2996,7 +3068,6 @@ class HAYamlChecker extends HTMLElement {
         clickToScanSystem: 'Click the button to scan system',
         partialError: 'Partial Error',
         critical: 'critical',
-        fileHint: 'To check file contents use: Paste & Validate or HA File Editor addon.',
         moreCount: '...and {count} more',
         entitiesWithoutFriendlyName: 'Entities without friendly_name',
         entitiesInHA: 'Entities in HA',
@@ -3105,7 +3176,10 @@ class HAYamlChecker extends HTMLElement {
       this._renderedMode = 'small'; this._lastSmallHtml = null;
     }
     const host = root.querySelector('[data-yc-small]');
-    const summary = ycSummary(this._hass, { actions: this._smallActions() });
+    const compact = this._layout.variant === 'compact';
+    const missing = ycMissing(this);
+    const summary = ycSummaryWithMissing(ycSummary(this._hass, { actions: this._smallActions(), compact }), missing, compact);
+    host.toggleAttribute('data-yc-missing', !!missing);
     const markup = YC_LAYOUT_API.renderSummary(this._layout, summary, _esc);
     const html = `${markup}\u0000${JSON.stringify([summary.detail, summary.parts, summary.short])}`;
     if (html === this._lastSmallHtml) return;
@@ -3131,26 +3205,28 @@ class HAYamlChecker extends HTMLElement {
   }
 
   // Check now: asks first, then calls the administrator-only
-  // ha_yaml_checker.scan action. The scan only reads the allowlisted files;
+  // ha_yaml_checker.scan action. The scan only reads the configuration files;
   // the sensors it updates refresh this surface.
   async _runSmallCheck() {
     const hass = this._hass;
     if (this._smallScanBusy || hass?.user?.is_admin !== true || !hass.services?.[YC_DOMAIN]?.scan) return;
-    const pl = this._lang === 'pl';
-    const question = pl
-      ? 'Sprawdzić teraz składnię plików konfiguracji? Skan tylko czyta pliki z listy (bez secrets.yaml) i aktualizuje sensory YAML Checker.'
-      : 'Check the configuration file syntax now? The scan only reads the listed files (never secrets.yaml) and updates the YAML Checker sensors.';
+    const question = this._lang === 'pl'
+      ? 'Sprawdzić teraz składnię plików konfiguracji? Skan tylko czyta pliki (bez secrets.yaml) i aktualizuje sensory YAML Checker.'
+      : 'Check the configuration file syntax now? The scan only reads the files (never secrets.yaml) and updates the YAML Checker sensors.';
     if (!this.ownerDocument.defaultView.confirm(question)) return;
+    const epoch = this._requestEpoch;
     this._smallScanBusy = true;
     this._renderSmall();
-    let ok = false, notLoaded = false;
-    try { await hass.callService(YC_DOMAIN, 'scan', {}); ok = true; } catch (error) { notLoaded = this._isNotLoaded(error); }
+    let failure = null;
+    try { await hass.callService(YC_DOMAIN, 'scan', {}); } catch (error) { failure = error || {}; }
+    // Another user, role or connection now: the answer is not theirs.
+    if (epoch !== this._requestEpoch) return;
     this._smallScanBusy = false;
     if (!this.isConnected || !this._isSmall()) return;
     this._renderSmall();
     this.dispatchEvent(new CustomEvent('hass-notification', { bubbles: true, composed: true, detail: {
-      message: ok ? (pl ? 'Skan plików zakończony.' : 'File scan finished.') : notLoaded ? this._notLoadedMessage()
-        : (pl ? 'Nie udało się uruchomić skanu.' : 'The scan could not run.') } }));
+      message: !failure ? (this._lang === 'pl' ? 'Skan plików zakończony.' : 'File scan finished.') : this._isNotLoaded(failure) ? this._notLoadedMessage()
+        : (this._lang === 'pl' ? 'Nie udało się uruchomić skanu.' : 'The scan could not run.') } }));
   }
 
   _sanitize(s) { try { return decodeURIComponent(escape(s)); } catch(e) { return s; } }
@@ -3167,7 +3243,7 @@ class HAYamlChecker extends HTMLElement {
     this._checkResult = this._entityResult = this._scanResult = null;
     this._pasteSyntax = this._pasteErrors = this._pasteValidatedValue = null;
     this._templateResult = null;
-    this._checkLoading = this._entityLoading = this._scanLoading = this._templateLoading = false;
+    this._checkLoading = this._entityLoading = this._scanLoading = this._templateLoading = this._smallScanBusy = false;
   }
 
 
@@ -3298,17 +3374,24 @@ class HAYamlChecker extends HTMLElement {
     return error?.code === 'not_loaded' || (error?.translation_key === 'not_loaded' && error?.translation_domain === YC_DOMAIN);
   }
 
-  _notLoadedMessage() {
-    return this._lang === 'pl'
-      ? 'YAML Checker nie jest załadowany. Administrator może to sprawdzić w Ustawienia → Urządzenia oraz usługi.'
-      : 'YAML Checker is not loaded. An administrator can check it in Settings → Devices & services.';
-  }
+  _notLoadedMessage() { return ycNotLoadedText(this._hass, this._lang === 'pl'); }
 
-  _errorMessage(error) {
+  // Home Assistant's own words (English, or a template's): only for a labelled detail.
+  _errorDetail(error) {
     for (const value of [error?.body?.message, error?.message, error?.error?.message, error]) {
       if (typeof value === 'string' && value.trim()) return value;
     }
-    return this._lang === 'pl' ? 'Żądanie HA nie powiodło się.' : 'Home Assistant request failed.';
+    return '';
+  }
+
+  // A sentence in the user's language for every failure, never a code or raw text.
+  _errorMessage(error) {
+    const pl = this._lang === 'pl', status = error?.status_code, code = error?.code;
+    if (this._isNotLoaded(error)) return this._notLoadedMessage();
+    if (code === 3 || !this._reportTransportAvailable()) return pl ? 'Utracono połączenie z Home Assistant. Spróbuj ponownie, gdy wróci.' : 'The connection to Home Assistant was lost. Try again when it is back.';
+    if (status === 401 || status === 403 || code === 'unauthorized') return pl ? 'To sprawdzenie wymaga konta administratora.' : 'This check requires an administrator account.';
+    if (status === 404 || code === 'unknown_command') return pl ? 'Home Assistant nie udostępnia tego sprawdzenia.' : 'Home Assistant does not offer this check.';
+    return pl ? 'Home Assistant nie wykonał żądania. Spróbuj ponownie za chwilę.' : 'Home Assistant did not complete the request. Try again in a moment.';
   }
 
   // ── HA Config Check ──────────────────────────────────────────────────────
@@ -3359,7 +3442,7 @@ class HAYamlChecker extends HTMLElement {
         await hass.callService('homeassistant', 'check_config', {});
         service = { result: 'valid', errors: null };
       } catch (serviceError) {
-        const message = this._errorMessage(serviceError);
+        const message = this._errorDetail(serviceError);
         const invalid = message.match(/configuration is not valid:\s*([\s\S]*)$/i);
         if (invalid) service = { result: 'invalid', errors: invalid[1].trim() || message };
       }
@@ -3493,7 +3576,8 @@ class HAYamlChecker extends HTMLElement {
       const dupIds = [];
 
       const seenIds = {};
-      for (const auto of automations) {
+      const references = automations.map(auto => this._entityReferences(auto));
+      for (const [index, auto] of automations.entries()) {
         // Check duplicate automation IDs
         const autoId = auto.id || auto.entity_id || '';
         if (autoId && seenIds[autoId]) {
@@ -3502,7 +3586,7 @@ class HAYamlChecker extends HTMLElement {
           seenIds[autoId] = true;
         }
 
-        for (const ref of this._entityReferences(auto)) {
+        for (const ref of references[index]) {
           if (!allEntityIds.has(ref)) {
             broken.push({
               entity: ref,
@@ -3543,9 +3627,9 @@ class HAYamlChecker extends HTMLElement {
       const scriptRefs = [];
       const sceneRefs = [];
       const inputRefs = [];
-      for (const auto of automations) {
+      for (const [index, auto] of automations.entries()) {
         const label = auto.alias || auto.id || '?';
-        for (const ref of this._entityReferences(auto)) {
+        for (const ref of references[index]) {
           if (allEntityIds.has(ref)) continue;
           if (ref.startsWith('script.')) scriptRefs.push({ auto: label, script: ref });
           if (ref.startsWith('scene.')) sceneRefs.push({ auto: label, scene: ref });
@@ -3574,7 +3658,7 @@ class HAYamlChecker extends HTMLElement {
       };
     } catch (e) {
       if (!context.current()) return;
-      this._entityResult = { error: this._errorMessage(e), ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) };
+      this._entityResult = { error: this._errorMessage(e), cause: e, ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) };
     }
 
     this._finishReport(reportToken, this._entityResult);
@@ -3623,6 +3707,7 @@ class HAYamlChecker extends HTMLElement {
       let includeReferences = null;
       let graph = null;
       let notLoaded = false;
+      let syntaxCause = null;
       if (hass?.user?.is_admin && hass?.config?.components?.includes('ha_yaml_checker')) {
         try {
           const result = await hass.callWS({ type: 'ha_yaml_checker/scan_files' });
@@ -3641,6 +3726,7 @@ class HAYamlChecker extends HTMLElement {
           if (!context.current()) return;
           // File syntax stays unknown when the parser cannot run.
           notLoaded = this._isNotLoaded(error);
+          if (!notLoaded) syntaxCause = error || {};
         }
       }
       if (!context.current()) return;
@@ -3657,6 +3743,7 @@ class HAYamlChecker extends HTMLElement {
         ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
         fileSyntaxAvailable: scannedFiles !== null || graph !== null,
         notLoaded,
+        syntaxCause,
         includeReferences,
         ...(graph || { files: HAYamlChecker.KEY_FILES.map(f => ({ ...f, status: scannedFiles?.get(f.path)?.status || 'unknown',
           reason: scannedFiles?.get(f.path)?.reason, line: scannedFiles?.get(f.path)?.line,
@@ -3668,6 +3755,7 @@ class HAYamlChecker extends HTMLElement {
         files: HAYamlChecker.KEY_FILES.map(f => ({ ...f, status: 'unknown' })),
         ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }),
         error: this._errorMessage(e),
+        cause: e,
       };
     }
 
@@ -3699,7 +3787,7 @@ class HAYamlChecker extends HTMLElement {
     } catch (e) {
       if (!context.current()) return;
       if (sequence !== this._templateCheckSeq) return;
-      this._templateResult = { ok: false, error: this._errorMessage(e), ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) };
+      this._templateResult = { ok: false, error: this._errorMessage(e), cause: e, ts: new Date().toLocaleTimeString(this._lang === 'pl' ? 'pl-PL' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) };
     }
 
     this._finishReport(reportToken, this._templateResult);
@@ -3767,6 +3855,14 @@ class HAYamlChecker extends HTMLElement {
     const structure = HAYamlChecker.yamlStructure(lines);
     const inValue = i => structure.scalarLines.has(i);
 
+    // For each line the next one with content, so a long file is read once.
+    const nextLine = new Array(lines.length).fill(null);
+    for (let i = lines.length - 1, next = null; i >= 0; i--) {
+      nextLine[i] = next;
+      const content = lines[i].trim();
+      if (content && !content.startsWith('#')) next = lines[i];
+    }
+
     lines.forEach((line, i) => {
       if (/^ *\t/.test(line)) {
         errors.push({ line: i + 1, msg: this._t.tabsIndentation, severity: 'error' });
@@ -3777,9 +3873,7 @@ class HAYamlChecker extends HTMLElement {
       }
       // Empty value (key with no value)
       const emptyVal = inValue(i) ? null : line.match(/^(\s*)([a-zA-Z_][a-zA-Z0-9_]*):\s*$/);
-      const nextValueLine = emptyVal
-        ? lines.slice(i + 1).find(candidate => candidate.trim() && !candidate.trim().startsWith('#'))
-        : null;
+      const nextValueLine = emptyVal ? nextLine[i] : null;
       // A block mapping/list supplies the value; YAML also allows an indentless sequence.
       const hasBlockValue = nextValueLine != null && (
         nextValueLine.match(/^ */)[0].length > emptyVal[1].length ||
@@ -4163,7 +4257,7 @@ ${this._css()}
         }
 
 ${_RESPONSIVE_CONTROL_CSS}
-:host .tabs.compact-hidden, :host .ht-tab-picker.compact-hidden { display:none !important; }${this._optionCss()}${YC_TAB_ROWS_CSS}
+:host .tabs.compact-hidden, :host .ht-tab-picker.compact-hidden { display:none !important; }${this._optionCss()}${YC_TAB_ROWS_CSS}${YC_READABLE_CSS}
 </style>${this._html()}`
     this._attachEvents();
     _bindResponsiveTabs(this, tabFocus);
@@ -4205,7 +4299,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           <button type="button" id="btn-export-report" ${this._legacyCompactView() ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:break-word">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
           <button type="button" id="btn-guide" class="btn btn-secondary" ${this._legacyCompactView() || !this._guideVisible() ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>
-        ${ycCopyNotice(this)}${ycLastScanLine(this._hass, this._lang)}
+        ${ycCopyNotice(this)}${this._statusLines = ycStatusLines(this)}${ycLastScanLine(this._hass, this._lang)}
         <div class="tabs ${this._legacyCompactView() ? 'compact-hidden' : ''}" id="tabs" role="tablist">
           ${['config-check','entity-validator','file-scanner','paste-validate','template-tester'].filter(t => this._visibleTabs().includes(t)).map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{
@@ -4263,6 +4357,13 @@ ${_RESPONSIVE_CONTROL_CSS}
     `;
   }
 
+  // At most YC_MAX_ROWS rows of a list, then how many more there are: thousands
+  // of rows would freeze the browser.
+  _rows(list, row, total = list.length) {
+    const shown = list.slice(0, YC_MAX_ROWS), left = total - shown.length;
+    return shown.map(row).join('') + (left > 0 ? `<div data-more-rows style="padding:8px;color:var(--bento-text-secondary);font-size:12px;">${this._t.moreCount.replace('{count}', left)}</div>` : '');
+  }
+
   _renderCheckResult(r) {
     const cls = r.ok === true ? 'success' : r.ok === false ? 'error' : 'warning';
     const icon = r.ok === true ? '✅' : r.ok === false ? '❌' : '⚠️';
@@ -4282,10 +4383,10 @@ ${_RESPONSIVE_CONTROL_CSS}
         </div>
       </div>
       ${r.errors.length ? `<div class="issue-section"><h3>${this._t.errors} (${r.errors.length})</h3>
-        ${r.errors.map(e => `<div class="issue-item error"><span class="issue-icon">\u274C</span><div>${e.component ? '<strong>[' + this._esc(e.component) + ']</strong> ' : ''}${this._esc(e.detail || e.message || JSON.stringify(e))}</div></div>`).join('')}
+        ${this._rows(r.errors, e => `<div class="issue-item error"><span class="issue-icon">\u274C</span><div>${e.component ? '<strong>[' + this._esc(e.component) + ']</strong> ' : ''}${this._esc(e.detail || e.message || JSON.stringify(e))}</div></div>`)}
       </div>` : ''}
       ${r.warnings.length ? `<div class="issue-section"><h3>${this._t.warnings} (${r.warnings.length})</h3>
-        ${r.warnings.map(w => `<div class="issue-item warning"><span class="issue-icon">⚠️</span><div>${this._esc(w.message || JSON.stringify(w))}</div></div>`).join('')}
+        ${this._rows(r.warnings, w => `<div class="issue-item warning"><span class="issue-icon">⚠️</span><div>${this._esc(w.message || JSON.stringify(w))}</div></div>`)}
       </div>` : ''}
     `;
   }
@@ -4300,7 +4401,7 @@ ${_RESPONSIVE_CONTROL_CSS}
         </div>
         ${this._entityLoading ? '<div class="loading-wrap"><div class="spinner"></div> ' + this._t.analyzingEntities + '</div>' : ''}
         ${!this._entityLoading && !r ? '<div class="empty-hint">' + this._t.clickToScanEntities + '</div>' : ''}
-        ${!this._entityLoading && r && r.error ? `<div class="error-box">❌ ${this._lang === 'pl' ? 'B\u0142\u0105d' : 'Error'}: ${this._esc(r.error)}</div>` : ''}
+        ${!this._entityLoading && r && r.error ? `<div class="error-box">❌ ${this._esc(r.cause ? this._errorMessage(r.cause) : r.error)}</div>` : ''}
         ${!this._entityLoading && r && !r.error ? this._renderEntityResult(r) : ''}
         <div style="margin-top:16px;">
           <button class="btn btn-primary" id="btn-entity" aria-label="${this._t.scanEntitiesBtn || 'Scan Entities'}">🔗 ${this._t.scanEntitiesBtn || 'Scan Entities'}</button>
@@ -4334,7 +4435,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       ${r.dupIds.length ? `
         <div class="issue-section">
           <h3>⚠️ ${this._lang === 'pl' ? 'Duplikaty ID automatyzacji' : 'Duplicate automation IDs'} (${r.dupIds.length})</h3>
-          ${r.dupIds.map(d => `<div class="issue-item warning"><span class="issue-icon">⚠️</span><div><strong>${this._esc(d.id)}</strong> — ${this._esc(d.alias)}</div></div>`).join('')}
+          ${this._rows(r.dupIds, d => `<div class="issue-item warning"><span class="issue-icon">⚠️</span><div><strong>${this._esc(d.id)}</strong> — ${this._esc(d.alias)}</div></div>`)}
         </div>
       ` : ''}
       ${r.unreadableAutomations ? `<div class="note-box">⚠️ ${this._lang === 'pl' ? 'Nie odczytano konfiguracji' : 'Could not read configuration for'} ${r.unreadableAutomations} ${this._lang === 'pl' ? 'automatyzacji; lista referencji jest niepełna.' : 'automations; reference results are incomplete.'}</div>` : ''}
@@ -4342,7 +4443,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       ${r.broken.length ? `
         <div class="issue-section">
           <h3>❌ ${this._t.brokenRefsTitle} (${r.broken.length})</h3>
-          ${r.broken.map(b => `<div class="issue-item error"><span class="issue-icon">❌</span><div><strong>${this._esc(b.entity)}</strong> <span style="color:var(--text-secondary);font-size:11px;">${this._lang === 'pl' ? 'w' : 'in'} ${this._esc(b.type)}: ${this._esc(b.in)}</span></div></div>`).join('')}
+          ${this._rows(r.broken, b => `<div class="issue-item error"><span class="issue-icon">❌</span><div><strong>${this._esc(b.entity)}</strong> <span style="color:var(--text-secondary);font-size:11px;">${this._lang === 'pl' ? 'w automatyzacji' : 'in automation'}: ${this._esc(b.in)}</span></div></div>`)}
         </div>
       ` : r.unreadableAutomations ? '' : '<div class="all-good">✅ ' + this._t.noRefs + (this._lang === 'pl' ? ' (konfiguracja automatyzacji)</div>' : ' (automation config)</div>')}
       ${r.problemStates?.length ? `
@@ -4355,7 +4456,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       ${r.autoNoDesc?.length ? `
         <div class="issue-section">
           <h3>ℹ️ ${this._t.noDescTitle} (${r.autoNoDesc.length})</h3>
-          ${r.autoNoDesc.slice(0, 20).map(a => `<div class="issue-item info"><span class="issue-icon">ℹ️</span><div><strong>${this._esc(a.alias || (this._lang === 'pl' ? '(brak aliasu)' : '(no alias)'))}</strong> <span style="color:var(--bento-text-secondary);font-size:11px;">ID: ${this._esc(a.id)}</span></div></div>`).join('')}
+          ${r.autoNoDesc.slice(0, 20).map(a => `<div class="issue-item info"><span class="issue-icon">ℹ️</span><div><strong>${this._esc(a.alias || (this._lang === 'pl' ? '(brak aliasu)' : '(no alias)'))}</strong> <span style="color:var(--text-secondary);font-size:11px;">ID: ${this._esc(a.id)}</span></div></div>`).join('')}
           ${r.autoNoDesc.length > 20 ? `<div style="padding:8px;color:var(--bento-text-secondary);font-size:12px;">${this._t.moreCount.replace('{count}', r.autoNoDesc.length - 20)}</div>` : ''}
         </div>
       ` : ''}
@@ -4415,8 +4516,9 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   _renderScanResult(r) {
     return `
-      ${r.error ? `<div class="error-box">⚠️ ${this._t.partialError}: ${this._esc(r.error)}</div>` : ''}
-      ${r.notLoaded ? `<div class="error-box" data-not-loaded role="status">⚠️ ${this._esc(this._notLoadedMessage())}</div>` : ''}
+      ${r.error ? `<div class="error-box">⚠️ ${this._t.partialError}: ${this._esc(r.cause ? this._errorMessage(r.cause) : r.error)}</div>` : ''}
+      ${r.syntaxCause ? `<div class="error-box" data-syntax-error role="status">⚠️ ${this._lang === 'pl' ? 'Nie sprawdzono składni plików.' : 'File syntax was not checked.'} ${this._esc(this._errorMessage(r.syntaxCause))}</div>` : ''}
+      ${r.notLoaded && !ycNotLoaded(this._hass) ? `<div class="error-box" data-not-loaded role="status">⚠️ ${this._esc(this._notLoadedMessage())}</div>` : ''}
       ${r.haVersion ? `
         <div class="stats-grid system-stats">
           <div class="stat-card"><div class="stat-value">${this._esc(r.haVersion)}</div><div class="stat-label">${this._t.haVersion}</div></div>
@@ -4477,13 +4579,13 @@ ${_RESPONSIVE_CONTROL_CSS}
             <span class="file-status-icon">${icon} ${this._esc(this._fileStatusReason({ reason: item.reason, status: 'skipped' }))}</span>
           </div>`;
     return `
-      ${attention.length || secret.length ? `<div class="file-list" data-file-attention>${[...attention, ...secret].map(f => this._renderFileRow(f)).join('')}</div>` : ''}
+      ${attention.length || secret.length ? `<div class="file-list" data-file-attention>${this._rows([...attention, ...secret], f => this._renderFileRow(f))}</div>` : ''}
       ${problems.length ? `<div class="file-list-header" style="margin-top:12px;">${pl ? 'Odwołania !include, których nie sprawdzono' : 'Includes that were not followed'}</div>
-      <div class="file-list" data-include-problems>${problems.map(item => includeRow(item, '⚠️')).join('')}</div>` : ''}
-      ${notes.length ? `<div class="file-list" data-include-notes style="margin-top:12px;">${notes.map(item => includeRow(item, 'ℹ️')).join('')}</div>` : ''}
-      ${passed.length ? `<details class="file-list" data-file-passed style="margin-top:12px;"><summary>${pl ? `Składnia poprawna: ${passed.length}` : `Syntax valid: ${passed.length}`}</summary>${passed.map(f => this._renderFileRow(f)).join('')}</details>` : ''}
+      <div class="file-list" data-include-problems>${this._rows(problems, item => includeRow(item, '⚠️'), r.includeProblemsTotal ?? problems.length)}</div>` : ''}
+      ${notes.length ? `<div class="file-list" data-include-notes style="margin-top:12px;">${this._rows(notes, item => includeRow(item, 'ℹ️'), r.includeNotesTotal ?? notes.length)}</div>` : ''}
+      ${passed.length ? `<details class="file-list" data-file-passed style="margin-top:12px;"><summary>${pl ? `Składnia poprawna: ${passed.length}` : `Syntax valid: ${passed.length}`}</summary>${this._rows(passed, f => this._renderFileRow(f))}</details>` : ''}
       ${orphans.length ? `<div class="file-list-header" style="margin-top:12px;">${pl ? 'Pliki YAML poza konfiguracją (HA ich nie wczytuje)' : 'YAML files outside the configuration (HA does not load them)'}</div>
-      <div class="file-list" data-file-outside>${orphans.map(f => this._renderFileRow(f)).join('')}</div>` : ''}
+      <div class="file-list" data-file-outside>${this._rows(orphans, f => this._renderFileRow(f))}</div>` : ''}
     `;
   }
 
@@ -4493,8 +4595,8 @@ ${_RESPONSIVE_CONTROL_CSS}
     const pl = this._lang === 'pl';
     const few = n => n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
     const plFiles = n => n === 1 ? 'plik' : few(n) ? 'pliki' : 'plików';
-    const configCheck = pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Sprawdzanie konfiguracji (ten skan sprawdza składnię YAML, nie schemat integracji).'
-      : 'Whether Home Assistant accepts the configuration: use the Config Check tab (this scan checks YAML syntax, not integration schemas).';
+    const configCheck = pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Konfiguracja (ten skan sprawdza składnię YAML, nie schemat integracji).'
+      : 'Whether Home Assistant accepts the configuration: use the Config tab (this scan checks YAML syntax, not integration schemas).';
     let items, heading;
     if (r.graph) {
       // 5.4 integration: the include graph is followed; say what is left.
@@ -4523,7 +4625,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       items = [includes,
         pl ? 'Inne pliki YAML w katalogu konfiguracji.' : 'Other YAML files in the configuration folder.',
         pl ? 'secrets.yaml nigdy nie jest czytany.' : 'secrets.yaml is never read.',
-        pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Sprawdzanie konfiguracji (sprawdzenie HA obejmuje też pliki dołączane).' : 'Whether Home Assistant accepts the configuration: use the Config Check tab (HA\'s own check also covers included files).'];
+        pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Konfiguracja (sprawdzenie HA obejmuje też pliki dołączane).' : 'Whether Home Assistant accepts the configuration: use the Config tab (HA\'s own check also covers included files).'];
     }
     return `<div class="note-box" style="margin-top:12px;" data-not-covered>💡 <strong>${heading}</strong><ul style="margin:6px 0 0;padding-inline-start:20px">${items.map(item => `<li>${this._esc(item)}</li>`).join('')}</ul></div>`;
   }
@@ -4556,7 +4658,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       include_loop: ['Pętla !include', 'Include loop'],
       too_deep: ['Zbyt głębokie zagnieżdżenie !include', 'Includes nested too deeply'],
       scan_limit: ['Osiągnięto limit skanu', 'Scan limit reached'],
-      invalid_include: ['Znacznik !include bez nazwy pliku', 'Include tag without a file name'],
+      invalid_include: ['Znacznik !include bez poprawnej nazwy pliku', 'Include tag without a valid file name'],
     };
     if (reasons[file.reason]) return reasons[file.reason][this._lang === 'pl' ? 0 : 1];
     if (file.status === 'pass') return file.graph
@@ -4587,7 +4689,7 @@ ${_RESPONSIVE_CONTROL_CSS}
         ? (this._lang === 'pl' ? 'Składnia YAML niezweryfikowana: tekst ma ponad 20 000 elementów YAML, więc parser HA go nie sprawdził. Sprawdź plik w zakładce Pliki.'
           : 'YAML syntax not verified: the text has over 20,000 YAML elements, so the HA parser did not check it. Check the file in the Files tab.')
       : syntax?.reason === 'not_loaded'
-        ? `${this._lang === 'pl' ? 'Składnia YAML niezweryfikowana.' : 'YAML syntax not verified.'} ${this._notLoadedMessage()}`
+        ? `${this._lang === 'pl' ? 'Składnia YAML niezweryfikowana.' : 'YAML syntax not verified.'}${ycNotLoaded(this._hass) ? '' : ` ${this._notLoadedMessage()}`}`
       : (this._lang === 'pl' ? 'Składnia YAML niezweryfikowana' : 'YAML syntax not verified');
     return `
       <div class="tab-pane active" data-tab="paste-validate">
@@ -4609,12 +4711,12 @@ ${_RESPONSIVE_CONTROL_CSS}
                   <small>${this._t.lineCountLabel} ${lineCount} | ${this._t.clientValidation}</small>
                 </div>
               </div>
-              ${HAYamlChecker.groupIssues([...errors, ...warnings]).map(e => `
+              ${this._rows(HAYamlChecker.groupIssues([...errors, ...warnings]), e => `
                 <div class="issue-item ${e.severity}">
                   <span class="issue-icon">${e.severity === 'error' ? '❌' : e.severity === 'warning' ? '⚠️' : 'ℹ️'}</span>
                   <div>${Number.isInteger(e.line) && e.line > 0 ? `<small style="color:var(--text-secondary)">${this._lang === 'pl' ? 'Linia' : 'Line'} ${this._esc(e.line)}:</small> ` : ''}${this._esc(e.msg)}${e.count > 1 ? ` <small style="color:var(--text-secondary)">(${this._esc(e.count)}×)</small>` : ''}</div>
                 </div>
-              `).join('')}
+              `)}
             </div>
           ` : ''}
           ${this._pasteErrors && !errors.length && !warnings.length && this._pasteValue && syntax?.status !== 'checking' ? (['valid', 'invalid'].includes(syntax?.status)
@@ -4652,7 +4754,7 @@ ${_RESPONSIVE_CONTROL_CSS}
               </div>
             </div>
             ${r.ok ? `<div style="background:rgba(0,0,0,0.04);border:1px solid var(--border);border-radius:8px;padding:12px;font-family:monospace;font-size:13px;word-break:break-all;">${this._esc(String(r.value))}</div>` : ''}
-            ${!r.ok ? `<div class="error-box">${this._esc(r.error)}</div>` : ''}
+            ${!r.ok ? this._renderTemplateError(r) : ''}
           ` : ''}
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
@@ -4669,6 +4771,15 @@ ${_RESPONSIVE_CONTROL_CSS}
         </div>
       </div>
     `;
+  }
+
+  // A rejected template: Jinja's own message says what is wrong in it, so it is
+  // shown, labelled as Home Assistant's text.
+  _renderTemplateError(r) {
+    const pl = this._lang === 'pl', cause = r.cause || {}, detail = this._errorDetail(cause);
+    const rejected = cause.status_code === undefined ? !!detail && cause.code === undefined : cause.status_code === 400;
+    const text = rejected ? (pl ? 'Home Assistant nie mógł wykonać tego szablonu.' : 'Home Assistant could not run this template.') : this._errorMessage(cause);
+    return `<div class="error-box">${this._esc(text)}${rejected && detail ? ` ${pl ? 'Szczegóły z Home Assistant' : 'Details from Home Assistant'}: <code style="overflow-wrap:anywhere">${this._esc(detail)}</code>` : ''}</div>`;
   }
 
   _renderCommonIssues() {

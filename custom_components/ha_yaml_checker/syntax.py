@@ -31,11 +31,13 @@ INCLUDE_TAG = re.compile(r"!include(?:_dir_(?:list|named|merge_list|merge_named)
 
 
 def check_syntax(source: str, *, max_bytes: int = MAX_BYTES, max_events: int = MAX_EVENTS,
-                 count_includes: bool = False) -> dict[str, Any]:
+                 count_includes: bool = False, on_event=None) -> dict[str, Any]:
     """Return parser status and location only; never reflect pasted YAML.
 
     With ``count_includes`` a valid result also carries ``includes``: the number
     of ``!include*`` tags in the source (a count, never the referenced paths).
+    ``on_event`` receives every parser event, so a file is parsed only once;
+    what it collected counts only when the status is valid.
     """
     if not isinstance(source, str) or len(source) > max_bytes:
         return {"schema": "ha-yaml-syntax-v1", "status": "unsupported", "reason": "too_large"}
@@ -55,6 +57,8 @@ def check_syntax(source: str, *, max_bytes: int = MAX_BYTES, max_events: int = M
             tag = getattr(event, "tag", None)
             if count_includes and isinstance(tag, str) and INCLUDE_TAG.fullmatch(tag):
                 includes += 1
+            if on_event is not None:
+                on_event(event)
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         return {
@@ -224,29 +228,42 @@ class _ConfigTree:
                           and (entry.is_symlink() or entry.is_file(follow_symlinks=False)))
 
 
-def _references(source: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Include references of a valid file: (tag, value, line, column), plus malformed ones."""
-    refs: list[dict[str, Any]] = []
-    bad: list[dict[str, Any]] = []
-    for event in yaml.parse(source):
+def _usable_path(value: str) -> bool:
+    """False for a path no file system call accepts (a NUL, a lone surrogate)."""
+    try:
+        return "\0" not in value and bool(value.encode("utf-8"))
+    except UnicodeEncodeError:
+        return False
+
+
+class _References:
+    """Include references among the parser events of one file, plus malformed ones."""
+
+    def __init__(self) -> None:
+        self.refs: list[dict[str, Any]] = []
+        self.bad: list[dict[str, Any]] = []
+
+    def __call__(self, event) -> None:
         tag = getattr(event, "tag", None)
         if not (isinstance(tag, str) and INCLUDE_TAG.fullmatch(tag)):
-            continue
+            return
         mark = event.start_mark
         where = {"tag": tag, "line": mark.line + 1, "column": mark.column + 1}
         value = getattr(event, "value", None)
-        if isinstance(event, yaml.ScalarEvent) and isinstance(value, str) and value.strip():
-            refs.append({**where, "value": value.strip()})
+        if isinstance(event, yaml.ScalarEvent) and isinstance(value, str) and value.strip() and _usable_path(value):
+            self.refs.append({**where, "value": value.strip()})
         else:
-            bad.append(where)
-    return refs, bad
+            self.bad.append(where)
 
 
 def _lovelace_files(source: str) -> list[dict[str, Any]]:
     """YAML-mode dashboards named in configuration.yaml (paths relative to the config folder)."""
+    if "lovelace" not in source:
+        return []  # composing the nodes is a second pass over the file
     try:
         root = yaml.compose(source, Loader=yaml.SafeLoader)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, RecursionError):
+        # Nested too deeply for the composer, which Home Assistant uses as well.
         return []
 
     def get(node, key):
@@ -266,7 +283,8 @@ def _lovelace_files(source: str) -> list[dict[str, Any]]:
     if isinstance(dashboards, yaml.MappingNode):
         for _key, dashboard in dashboards.value:
             filename = get(dashboard, "filename")
-            if isinstance(filename, yaml.ScalarNode) and filename.tag == "tag:yaml.org,2002:str" and filename.value.strip():
+            if isinstance(filename, yaml.ScalarNode) and filename.tag == "tag:yaml.org,2002:str" and filename.value.strip() \
+                    and _usable_path(filename.value):
                 found.append({"tag": "lovelace", "value": filename.value.strip(), "line": filename.start_mark.line + 1,
                               "column": filename.start_mark.column + 1})
     return found
@@ -335,7 +353,8 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
         except UnicodeDecodeError:
             row["reason"] = "invalid_encoding"
             return
-        parsed = check_syntax(source, max_bytes=MAX_FILE_BYTES, max_events=100000)
+        found = _References()
+        parsed = check_syntax(source, max_bytes=MAX_FILE_BYTES, max_events=100000, on_event=found)
         if parsed["status"] != "valid":
             row["status"] = "fail" if parsed["status"] == "invalid" else "skipped"
             for key in ("line", "column", "reason"):
@@ -343,7 +362,7 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
                     row[key] = parsed[key]
             return
         row["status"] = "pass"
-        refs, bad = _references(source)
+        refs, bad = found.refs, found.bad
         if rel == ROOT_FILE:
             refs += _lovelace_files(source)
         for item in bad:
@@ -388,6 +407,11 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
 
 def _result(rows: list[dict[str, Any]], problems: list[dict[str, Any]], notes: list[dict[str, Any]]) -> dict[str, Any]:
     rows.append({"file": SECRET_FILE, "status": "skipped", "reason": "secret_file"})
+    # A name on disk that is not UTF-8 arrives with surrogates, which JSON cannot carry.
+    for item in (*rows, *problems, *notes):
+        for key in ("file", "target"):
+            if key in item:
+                item[key] = item[key].encode("utf-8", "surrogateescape").decode("utf-8", "replace")
     return {"schema": "ha-yaml-file-scan-v2", "scope": "include_graph", "files": rows,
             "include_problems": problems, "include_notes": notes, "not_covered": not_covered(rows, problems)}
 

@@ -30,17 +30,17 @@ on-demand against your live HA instance. The integration additionally runs
 the read-only file scan once at startup (see [Entities, services and automations](#entities-services-and-automations)). Card options control the title, size,
 tabs, layout and optional support link; they do not change your HA configuration:
 
-1. **Config Check.** Calls HA's built-in validator (`POST
+1. **Config tab.** Calls HA's built-in validator (`POST
    config/core/check_config`) and shows its result. If that call fails, the
    card runs the core action `homeassistant.check_config`, which fails when the
    configuration is invalid, and shows valid or invalid with the reported
    errors (no warnings). If both fail, the status is unknown.
-2. **Entity Validator.** Reads `hass.states` and the native administrator
+2. **Entities tab.** Reads `hass.states` and the native administrator
    `automation/config` WebSocket command per automation, with bounded
    concurrency. It reports candidate references from readable automations;
    unreadable configs and script configs are marked incomplete/unsupported.
    The reference scan is heuristic, not HA's full config validation.
-3. **System inventory and file syntax.** Calls `GET config` and native
+3. **Files tab.** Calls `GET config` and native
    WebSocket entity, device and area registry list commands for
    HA version, entity/device/area counts, config directory and component
    count, plus the number of error and warning entries in Home Assistant's
@@ -52,15 +52,15 @@ tabs, layout and optional support link; they do not change your HA configuration
    or `skipped` with an error location but no content. `secrets.yaml` is
    never read. This is syntax, not a replacement for HA's aggregate Config
    Check; see [What the file scan covers](#what-the-file-scan-covers).
-4. **Paste & Validate.** Client-side heuristic advice is shown separately
+4. **Paste tab.** Client-side heuristic advice is shown separately
    from YAML syntax. Administrators can use the integration settings to allow other signed-in
    users to check pasted YAML. By default, only administrators can use the HA parser; the parser returns only status and an
    error location, without storing or echoing pasted text. The standalone
    dashboard card marks syntax unverified.
-5. **Template Tester.** Sends your Jinja2 expression to `POST template` —
+5. **Template tab.** Sends your Jinja2 expression to `POST template` —
    the same rendering engine used by Developer Tools → Template — and shows
    the rendered result or error.
-6. **Common Issues.** A static reference/cheatsheet tab (indentation,
+6. **Guide.** A static cheatsheet of common issues (indentation,
    quoting, automations, packages, possible legacy patterns, entity/template
    gotchas) — no HA call, ships with the card.
 
@@ -68,7 +68,7 @@ tabs, layout and optional support link; they do not change your HA configuration
 
 | Automatic | Manual (button click) |
 |---|---|
-| Tab shell renders on load; last-used tab is remembered (`localStorage` + URL hash) | Run "Check Configuration" (HA's built-in validator) |
+| Tab shell renders on load; last-used tab is remembered (`localStorage` + URL hash) | Run "Check HA Configuration" (HA's built-in validator) |
 | UI language follows Home Assistant (PL/EN) | Run "Scan Entities" (broken refs, duplicate IDs, unavailable entities) |
 | Light/dark theme follows your Home Assistant theme | Run "Scan System" (HA version, entity/device/area counts, system log error and warning entries) |
 | Small card sizes read the integration's sensors | "Check now" on a small card (administrators, after confirmation) |
@@ -126,7 +126,7 @@ copy the folder `custom_components/ha_yaml_checker` to
 
 **The card on its own** (Dashboard install, without the integration) runs every
 check of the card: Home Assistant's own configuration check, the entity
-validator, the system inventory, local Paste & Validate advice, the template
+validator, the system inventory, local advice for pasted YAML, the template
 tester and the common issues. The integration adds the file scan that follows
 `!include` from `configuration.yaml`, the YAML syntax check of pasted text with
 Home Assistant's parser, the sensors, the small card sizes' results and the
@@ -175,7 +175,7 @@ Wymaga Home Assistant 2025.2 lub nowszego.
 
 **Nowa instalacja.** W HACS pobierz **YAML Checker**. Gdy HACS pokazuje go jako
 **Integration**, uruchom Home Assistant ponownie i dodaj **YAML Checker** w
-Ustawienia → Urządzenia oraz usługi. (Tam, gdzie HACS pokazuje go jeszcze jako
+menu Ustawienia → Urządzenia oraz usługi. (Tam, gdzie HACS pokazuje go jeszcze jako
 **Dashboard**, karta działa samodzielnie po odświeżeniu przeglądarki, a
 integrację można dodać później, patrz koniec następnej sekcji.) Integracja sama
 dodaje kartę do dashboardów oraz panel boczny administratora pod `/yaml-checker`:
@@ -188,7 +188,7 @@ skopiuj folder `custom_components/ha_yaml_checker` do
 
 **Sama karta** (instalacja Dashboard, bez integracji) wykonuje wszystkie
 sprawdzenia karty: kontrolę konfiguracji Home Assistant, walidator encji,
-przegląd systemu, lokalne podpowiedzi Paste & Validate, tester szablonów i
+przegląd systemu, lokalne podpowiedzi do wklejonego YAML, tester szablonów i
 typowe problemy. Integracja dodaje skan plików od `configuration.yaml` przez
 `!include`, sprawdzanie składni wklejonego YAML parserem Home Assistant,
 sensory, wyniki małych rozmiarów karty i panel boczny.
@@ -226,7 +226,7 @@ niczego nie zmienia; zamknij ją przyciskiem × w rogu (zapamiętane w tej
 przeglądarce). Żeby została tylko kopia integracji, usuń w HACS wpis YAML
 Checker typu **Dashboard** i odśwież przeglądarkę: integracja przejmie ten sam
 zasób dashboardu, a karty zachowają ustawienia. Kopię pod inną ścieżką w
-`/local` usuwasz sam w Ustawienia → Dashboardy → Zasoby.
+`/local` usuwasz sam w menu Ustawienia → Dashboardy → Zasoby.
 
 ### Upgrade and removal
 
@@ -262,7 +262,7 @@ That's it — no options are required.
 
 ## Card sizes
 
-Without `variant` the card is the full YAML Checker described above, exactly as before (`compact: true` still shows only the Config Check tab). For a dashboard row of small buttons choose a smaller size; a tap opens the full YAML Checker in a dialog.
+Without `variant` the card is the full YAML Checker described above, exactly as before (`compact: true` still shows only the Config tab). For a dashboard row of small buttons choose a smaller size; a tap opens the full YAML Checker in a dialog.
 
 | `variant` | Sections grid | Shows |
 |---|---|---|
@@ -273,7 +273,7 @@ Without `variant` the card is the full YAML Checker described above, exactly as 
 
 The value is the number of files with a YAML syntax error in the last file scan. Files or includes the scan could not check (too large, unreadable, a missing include target, a path outside the configuration folder) are shown as separate warnings, for example `No errors · 1 warning · 57 of 59 files`, and are never added to the errors. The file count says how much of the configuration was checked: `59 files` when every file of the include graph was checked, `57 of 59 files` when some could not be followed (YAML files in the configuration folder that `configuration.yaml` never includes are not part of the configuration, because Home Assistant does not load them, so they are not in the count). The colour is red only for a syntax error, amber for warnings, green only when the whole include graph was checked without errors or warnings, and neutral otherwise: before the first scan, when part of the configuration was not checked, and with a 5.3 integration, which checked top-level files only (`4 top-level files`). On very narrow cards (3 columns) the YAML Checker icon in the state colour and the number are shown; the full breakdown is always in the tooltip and the screen reader label.
 
-The small sizes read the integration's sensors, so every household member sees them without any administrator request. Without the integration they show **Not set up**; before the first scan **Not checked yet**. **Check now** appears only for administrators. It asks for confirmation, then calls `ha_yaml_checker.scan`, which only reads YAML files inside the configuration folder (never `secrets.yaml`), and shows whether the scan worked.
+The small sizes read the integration's sensors, so every household member sees them without any administrator request. Without the integration they show **Not set up**; when it is installed but not loaded, **Unavailable** and what to do; before the first scan **Not checked yet**. **Check now** appears only for administrators. It asks for confirmation, then calls `ha_yaml_checker.scan`, which only reads YAML files inside the configuration folder (never `secrets.yaml`), and shows whether the scan worked.
 
 A small button next to bubble or Mushroom buttons:
 
@@ -303,7 +303,7 @@ Layout options (all optional, also in the visual editor):
 | `title` | text | YAML Checker |
 | `tabs` | list of `config-check`, `entity-validator`, `file-scanner`, `paste-validate`, `template-tester`, `common-issues` | all six (`common-issues` is the Guide button) |
 | `default_tab` | one of the visible tabs | `config-check` |
-| `compact` | `true`: only the Config Check tab, when no `variant` is set | `false` |
+| `compact` | `true`: only the Config tab, when no `variant` is set | `false` |
 | `show_header` / `show_help` / `show_support` | `true` / `false` | `true` |
 | `appearance` | `card`, `flat`, `pill` | `card` |
 | `accent` | `state` (green / amber / red / neutral), `theme` | `state` |
@@ -368,7 +368,7 @@ Each file gets a YAML syntax result with the file and line of an error.
   `52 of 54 files` when something could not be followed. It is green when the
   whole graph was checked without errors or warnings.
 - Whether Home Assistant accepts the configuration (integration schemas,
-  entity IDs) is not part of the scan. Use the Config Check tab for that.
+  entity IDs) is not part of the scan. Use the Config tab for that.
 
 ## Entities, services and automations
 
@@ -395,7 +395,7 @@ their entity and unique IDs. The integration's diagnostics download contains
 the version, the options, the card and panel registration and the scan counts
 by status and reason, without file names, paths, line numbers or YAML content.
 
-All of them update after any scan: at startup, from the card's File Scanner, the
+All of them update after any scan: at startup, from the card's Files tab, the
 button, the action or the optional daily scan (integration options → **Scan
 configuration files daily**, off by default, runs at 03:17 local time).
 
@@ -446,22 +446,25 @@ the card, the **Check** button, the action or the daily scan) it compares the
 files with a syntax error with the previous scan. When a file has a new error,
 one Home Assistant notification says how many files have an error and where an
 administrator sees which ones (YAML Checker → **Files**). There is never
-more than one, the same errors are not announced again (also after a restart),
-and it disappears by itself when a scan finds no syntax errors.
+more than one, the same errors are not announced again, and it disappears by itself when a scan
+finds no syntax errors. After a restart it comes back while the errors last,
+without a new message on your phone; one you closed stays closed until there is
+a new error.
 
 In Settings → Devices & services → YAML Checker → **Configure**:
 
 - **Notify me about new YAML syntax errors** – on by default.
 - **Also send to these notify services (phones)** – optional; the list shows
-  the `notify.*` services you have. A service that no longer exists is skipped
-  with a warning in the log, and one that fails does not stop the others.
+  the `notify.*` services you have. A service that is not available yet, or that
+  fails, is tried again while the errors last and does not stop the others.
 - **Send a test notification after saving** – sends one test message. The same
   test is the administrator-only action `ha_yaml_checker.send_test_notification`.
 
 Everyone who uses Home Assistant sees its notifications, so the notification
 (also the copy sent to notify services) contains only the number of files, never
-file names, line numbers or file contents. Only the names of files already
-announced are stored, so that a restart does not repeat them.
+file names, line numbers or file contents. The integration stores the
+names of the files already announced, whether you closed the notification and
+which notify services still wait for a message, so that a restart repeats nothing.
 
 ### Repairs
 
@@ -475,7 +478,7 @@ a scan finds the problem fixed:
   can be checked until it can be read.
 - **An !include cannot be followed** – an include loop, or a path outside the
   configuration folder or through a symbolic link; Home Assistant skips such an
-  include. The repair names the file and line of the first one.
+  include. The Files tab shows the file and line.
 
 A missing include target or a file that is too large is shown as a warning in
 the card, not as a repair.
@@ -486,14 +489,14 @@ the card, not as a repair.
 No. Add the card and use the tabs — each check runs on demand against your
 own HA instance.
 
-**Why does the File Scanner show every config file as "unknown" status?**
-The standalone Dashboard card has no file access, so statuses are unknown.
+**Why does the Files tab say the status of every file is unknown?**
+The standalone Dashboard card has no file access, so it cannot check them.
 The integration parses the files `configuration.yaml` includes inside HA and
 reports only syntax status. It never reads `secrets.yaml`; see
-[What the file scan covers](#what-the-file-scan-covers). Use Config Check for
+[What the file scan covers](#what-the-file-scan-covers). Use the Config tab for
 HA's aggregate configuration validation.
 
-**Does the Entity Validator check every entity in Home Assistant?**
+**Does the Entities tab check every entity in Home Assistant?**
 It checks candidate references in automation configurations HA permits the
 administrator to read against `hass.states`. Missing or unreadable configs
 make the result incomplete. Script configurations are not scanned. It does
@@ -508,9 +511,8 @@ whether other users can parse pasted YAML. Scanning configuration files
 requires administrator access. The file scanner returns only fixed filenames and syntax status. There's
 no analytics, and no
 CDN-hosted fonts or scripts — the Bento CSS design system and the XSS-escape
-helper are bundled inline in the single JS file. The only outbound links in
-the card are the "Buy Me a Coffee" and "PayPal" support buttons, which only
-fire if you click them.
+helper are bundled inline in the single JS file. The card's outbound links (this
+README and the optional support link) open only if you click them.
 
 ## Changelog
 
@@ -531,6 +533,6 @@ MIT, see [LICENSE](LICENSE).
 
 The card can validate pasted YAML and, with the integration, request allowed server-side configuration checks. YAML may contain credentials and private entity identifiers. Do not paste secrets into public issues; share a small synthetic example. A syntax result does not prove that every dependency or referenced entity is valid.
 
-The integration stores two small files under `.storage`: the counts and time of the last scan, and the names of the files already announced in a notification. Notifications contain only the number of files with a syntax error; they go to Home Assistant notifications and only to the notify services an administrator chose. Removing the integration deletes both files.
+The integration stores two small files under `.storage`: the counts and time of the last scan, and what was already announced (file names, whether you closed the notification, and the notify services still waiting for a message). Notifications contain only the number of files with a syntax error; they go to Home Assistant notifications and only to the notify services an administrator chose. Removing the integration deletes both files.
 
 See [SECURITY.md](SECURITY.md) for safe vulnerability reporting and [NOTICE](NOTICE) for licensing notices.

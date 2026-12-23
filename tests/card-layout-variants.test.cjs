@@ -154,6 +154,10 @@ test('legacy full card renders byte for byte like 5.3.0 without variant', async 
     const info = '\n      .result-header.info { background: color-mix(in srgb, var(--primary-color, #03a9f4) 8%, transparent); border: 1px solid color-mix(in srgb, var(--primary-color, #03a9f4) 25%, transparent); }';
     assert.equal(item.html.split(info).length, 2, `${name}: one hint-only header rule`);
     item.html = item.html.replace(info, '');
+    // 5.4.4 (named exception): active tab, notes and long badges, appended at the end of the stylesheet.
+    const readable = item.html.match(/\n\/\* 5\.4\.4 readable text \*\/[\s\S]*?\/\* end 5\.4\.4 readable text \*\//g) || [];
+    assert.equal(readable.length, 1, `${name}: one readable-text block`);
+    item.html = item.html.replace(readable[0], '');
     // 5.4.4 (named exception): readable status text, see v544-contrast.test.cjs.
     const tokens = item.html.match(/        \/\* Text needs 4\.5:1 [^\n]*\n(?:        --(?:primary|success|warning|error)-text: #[0-9a-f]{6};\n){4}/g) || [];
     const dark = item.html.match(/      :host\(\.bento-dark\) \{ --primary-text: [^\n]*\}\n/g) || [];

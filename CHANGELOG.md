@@ -2,11 +2,20 @@
 
 - Privacy: the notification about syntax errors no longer shows file names or line numbers, because household members can read it too. It says how many files have an error; administrators see which ones in YAML Checker → **Files**. The same applies to the message sent to your phone.
 - Privacy: the Repairs entry about an `!include` that cannot be followed no longer shows the file and line.
-- While YAML Checker is not loaded, the card now says so in English or Polish.
+- While YAML Checker is not loaded, every card size now says so in English or Polish, without buttons that cannot work: administrators read what to do, household members whom to ask. The card returns to normal by itself.
+- After a restart the notification about errors that are still there comes back, without a new message on your phone. A notification you closed stays closed until there is a new error.
+- Your phone no longer misses the message when its notify service starts later than YAML Checker or fails for a while: it is tried again while the errors last.
+- Disabling the integration removes its notification and its Repairs entries.
+- Fixed: a full disk could stop the notification, and one impossible `!include` path or a very deeply nested `configuration.yaml` could stop the whole file scan.
+- File scans read each file's YAML once instead of two or three times.
+- If an entity named in the card's own YAML does not exist, the card says which one.
+- Errors from Home Assistant are shown as a sentence in your language instead of raw text. The Template tab still shows Home Assistant's own message about a mistake in the template, labelled as such.
+- Long result lists show the first 500 rows and how many more there are, so thousands of findings no longer freeze the browser. Checking long pasted YAML is faster.
 - Fixed: if YAML Checker failed to start, it could leave its sidebar entry, card or entities behind. It now cleans up, so **Reload** can start it again.
 - Small card sizes: warning and error cards now have a tinted background, like other HA Tools cards.
 - Compact card: it has the same height for every user, and a line that is cut off shows in full when you hover over it.
-- Light theme: labels such as "Warning", "Error" and "Info" and the error counts are darker, so they are easy to read.
+- Light theme: labels such as "Warning", "Error" and "Info" and the error counts are darker, so they are easy to read. The active tab, notes and the small card sizes are easier to read in both themes.
+- Narrow cards: long entity names and the buttons of the Template tab wrap instead of running past the edge.
 
 ## 5.4.3 (2026-12-18)
 

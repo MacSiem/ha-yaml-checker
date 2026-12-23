@@ -13,8 +13,9 @@ from .const import (CONF_ALLOW_USER_PASTE_CHECK, CONF_DAILY_SCAN, CONF_SHOW_PANE
 
 
 async def async_get_config_entry_diagnostics(hass, entry):
-    runtime = entry.runtime_data
-    coordinator = runtime.coordinator
+    # Home Assistant offers diagnostics also for an entry that never loaded.
+    runtime = getattr(entry, "runtime_data", None)
+    coordinator = runtime.coordinator if runtime else None
     options = entry.options
     rows = (coordinator.result or {}).get("files", []) if coordinator else []
     problems = (coordinator.result or {}).get("include_problems", []) if coordinator else []
@@ -30,9 +31,10 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "notifications": {
             "enabled": notification_config(options)["enabled"],
             "notify_services": len(notification_config(options)["notify_services"]),
-            "files_announced": len(runtime.notifier.notified) if runtime.notifier else 0,
+            "files_announced": len(runtime.notifier.notified) if runtime and runtime.notifier else 0,
         },
-        "frontend": {"card_registration": runtime.card_registration, "panel_registered": runtime.panel_registered},
+        "frontend": {"card_registration": runtime.card_registration if runtime else None,
+                     "panel_registered": runtime.panel_registered if runtime else False},
         "last_scan": {
             "checked": coordinator.last_checked is not None if coordinator else False,
             "last_checked": coordinator.last_checked.isoformat() if coordinator and coordinator.last_checked else None,

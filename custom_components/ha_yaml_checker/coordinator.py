@@ -44,7 +44,7 @@ _REASON_MESSAGES = {
     "outside_config": "Include points outside the configuration folder or through a link",
     "include_loop": "Include loop",
     "too_deep": "Includes are nested too deeply",
-    "invalid_include": "Include tag without a file name",
+    "invalid_include": "Include tag without a valid file name",
 }
 _is_warning = is_warning
 
@@ -167,7 +167,7 @@ class ScanCoordinator:
         self.include_references: int | None = None
         self.files_not_covered: int | None = None
         self.outside_include_graph: int | None = None
-        self._lock = asyncio.Lock()
+        self._lock, self._save_lock = asyncio.Lock(), asyncio.Lock()
 
     async def async_scan(self, scanner=None, authorized=None) -> dict[str, Any]:
         async with self._lock:
@@ -224,11 +224,14 @@ class ScanCoordinator:
             return
         data = {"version": LAST_SCAN_STORE_VERSION, "last_checked": self.last_checked.isoformat(), "problem": self.problem}
         data.update({field: getattr(self, field) for field in _LAST_SCAN_FIELDS})
-        try:
-            await self._store.async_save(data)
-        except Exception:  # noqa: BLE001 - the scan result stays valid in memory
-            _LOGGER.warning("YAML Checker: last scan could not be stored", exc_info=True)
+        async with self._save_lock:
+            try:
+                await self._store.async_save(data)
+            except Exception:  # noqa: BLE001 - the scan result stays valid in memory
+                _LOGGER.warning("YAML Checker: last scan could not be stored", exc_info=True)
 
-    @callback
-    def stop(self) -> None:
+    async def async_stop(self) -> None:
+        """A running scan is dropped when it ends; a write already started finishes first."""
         self.active = False
+        async with self._save_lock:
+            pass
