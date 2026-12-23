@@ -58,6 +58,7 @@ _REASON_MESSAGES = {
     "include_without_name": "Include tag without a file name",
     "not_a_mapping": "Home Assistant needs name: value pairs here",
     "bad_package": "Home Assistant cannot use this package: wrong type",
+    "bad_package_name": "Invalid package name: use a-z, 0-9 and single _ between them",
 }
 _is_warning = is_warning
 

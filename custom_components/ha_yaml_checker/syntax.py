@@ -3,12 +3,13 @@
 ``check_syntax`` never touches files. ``scan_files`` follows Home Assistant's
 include graph from configuration.yaml, read-only, inside the config folder, and
 also refuses in those files what Home Assistant's loader refuses, except a
-missing secret: secrets.yaml is never opened. Constructed values never leave
-this module.
+missing secret: secrets.yaml is never opened, however a path leads to it.
+Constructed values never leave this module.
 """
 
 from __future__ import annotations
 
+import datetime
 import errno
 import fnmatch
 import os
@@ -16,6 +17,7 @@ from pathlib import Path, PurePosixPath
 import posixpath
 import re
 import stat
+import sys
 from typing import Any
 
 import yaml
@@ -47,6 +49,10 @@ _PAIR_TAGS = (_YAML_TAG + "pairs", _YAML_TAG + "omap")
 _CONVERTED = {_YAML_TAG + name: getattr(yaml.SafeLoader, f"construct_yaml_{name}")
               for name in ("int", "float", "timestamp")}
 _SCALARS = yaml.SafeLoader("")
+# Where a running Home Assistant keeps its YAML loader classes, old and new.
+_HA_LOADER_MODULES = ("homeassistant.util.yaml.loader", "annotatedyaml.loader")
+# A package name Home Assistant accepts: the text is its own slug (cv.slug).
+_PACKAGE_NAME = re.compile(r"(?:[a-z0-9]+(?:_[a-z0-9]+)*)?")
 
 
 def check_syntax(source: str, *, max_bytes: int = MAX_BYTES, max_events: int = MAX_EVENTS,
@@ -158,6 +164,7 @@ class _ConfigTree:
         self.real = os.path.realpath(self.lexical)
         self.fd = os.open(self.lexical, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         self.bytes_read = 0
+        self._ha_files: dict[str, list[str]] = {}
 
     def close(self) -> None:
         os.close(self.fd)
@@ -203,6 +210,21 @@ class _ConfigTree:
     def open_dir(self, rel: str) -> int:
         return self._open_dir([part for part in rel.split("/") if part])
 
+    def _is_secrets(self, parts: list[str], info: os.stat_result) -> bool:
+        """True when a file is secrets.yaml of its folder or of one above, by any name.
+
+        A file system that ignores case (Secrets.yaml) and a hard link both
+        lead to it. Only its identity is asked for.
+        """
+        for depth in range(len(parts)):
+            try:
+                secret = os.stat(os.path.join(self.lexical, *parts[:depth], SECRET_FILE))
+            except OSError:
+                continue
+            if (secret.st_dev, secret.st_ino) == (info.st_dev, info.st_ino):
+                return True
+        return False
+
     def read(self, rel: str) -> tuple[bytes | None, str | None]:
         """(content, None) or (None, reason). Reasons are fixed codes."""
         parts = [part for part in rel.split("/") if part]
@@ -215,6 +237,13 @@ class _ConfigTree:
         except OSError as error:
             return None, "missing" if error.errno == errno.ENOENT else self.link_reason(rel)
         try:
+            try:
+                found = os.stat(parts[-1], dir_fd=dir_fd, follow_symlinks=False)
+            except OSError:
+                pass  # the open below says why
+            else:
+                if self._is_secrets(parts, found):
+                    return None, "secret_file"
             fd = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK, dir_fd=dir_fd)
         except FileNotFoundError:
             return None, "missing"
@@ -227,6 +256,8 @@ class _ConfigTree:
                 info = os.fstat(file.fileno())
                 if not stat.S_ISREG(info.st_mode):
                     return None, "not_regular_file"
+                if self._is_secrets(parts, info):
+                    return None, "secret_file"  # swapped in since the check above
                 if info.st_size > MAX_FILE_BYTES:
                     return None, "too_large"
                 if self.bytes_read + info.st_size > MAX_TOTAL_BYTES:
@@ -295,6 +326,53 @@ class _ConfigTree:
         finally:
             os.close(fd)
         return files, skipped, None
+
+    def ha_files(self, rel: str) -> list[str]:
+        """What an !include_dir_* loads from a folder, in Home Assistant's order.
+
+        As its _find_files does with os.walk: the *.yaml files of a folder by
+        name, then its subfolders as the file system lists them; hidden names
+        are left out. A linked file is named too, and never opened here.
+        """
+        if rel in self._ha_files:
+            return self._ha_files[rel]
+        found = self._ha_files[rel] = []
+
+        def walk(dir_fd: int, prefix: str, left: int) -> None:
+            files: list[str] = []
+            folders: list[str] = []
+            with os.scandir(dir_fd) as entries:
+                for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
+                    try:
+                        if entry.is_dir():
+                            if not entry.is_symlink():
+                                folders.append(entry.name)
+                        elif fnmatch.fnmatch(entry.name, "*.yaml"):
+                            files.append(entry.name)
+                    except OSError:
+                        continue
+            found.extend(f"{prefix}{name}" for name in sorted(files))
+            for name in folders if left > 0 else ():
+                try:
+                    child = os.open(name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
+                    try:
+                        walk(child, f"{prefix}{name}/", left - 1)
+                    finally:
+                        os.close(child)
+                except OSError:
+                    continue
+
+        try:
+            fd = self.open_dir(rel)
+            try:
+                walk(fd, f"{rel}/" if rel else "", MAX_DEPTH)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass  # the scan reports the folder itself
+        return found
 
     def root_yaml(self) -> list[str]:
         """Names of *.yaml files directly in the config folder (links included, never opened)."""
@@ -393,6 +471,10 @@ class _Input:
     """A !input: Home Assistant keeps a placeholder object."""
 
 
+class _Foreign:
+    """A tag an add-on has registered in Home Assistant's loader: what it gives is not known."""
+
+
 class _Map(dict):
     """A mapping that remembers where each value is written."""
 
@@ -418,6 +500,35 @@ def _refusal(tag: str, value) -> str | None:
         args = value.split() if isinstance(value, str) else []
         return "env_missing" if not args or (len(args) == 1 and args[0] not in os.environ) else None
     return None if isinstance(value, str) and value else "include_without_name"
+
+
+def _known_to_home_assistant(tag: str) -> bool:
+    """True when the running Home Assistant's loader has a constructor for a tag.
+
+    Add-ons register their own. The registrations are only looked up, never run.
+    """
+    for module in _HA_LOADER_MODULES:
+        for name in ("FastSafeLoader", "PythonSafeLoader"):
+            loader = getattr(sys.modules.get(module), name, None)
+            if loader is None:
+                continue
+            constructors = getattr(loader, "yaml_constructors", {})
+            if tag in constructors or constructors.get(None) not in (None, yaml.constructor.SafeConstructor.construct_undefined):
+                return True
+            if any(prefix is None or tag.startswith(prefix)
+                   for prefix in getattr(loader, "yaml_multi_constructors", {})):
+                return True
+    return False
+
+
+def _include_replaced(tag: str) -> bool:
+    """True when an add-on has put its own constructor on an include tag of Home Assistant's loader."""
+    for module in _HA_LOADER_MODULES:
+        for name in ("FastSafeLoader", "PythonSafeLoader"):
+            constructor = getattr(getattr(sys.modules.get(module), name, None), "yaml_constructors", {}).get(tag)
+            if constructor is not None and not str(getattr(constructor, "__module__", "")).startswith(("annotatedyaml", "homeassistant.")):
+                return True
+    return False
 
 
 def _builder(base):
@@ -446,6 +557,11 @@ def _builder(base):
             if len(node.value) > MAX_MERGED_PAIRS:
                 raise RecursionError
 
+    # Only YAML's own tags: nothing another program registered in PyYAML is run.
+    Builder.yaml_constructors = {tag: constructor for tag, constructor in base.yaml_constructors.items()
+                                 if tag is None or tag.startswith(_YAML_TAG)}
+    Builder.yaml_multi_constructors = {}
+
     def mapping(loader, node):
         loader.flatten_mapping(node)
         pairs = loader.construct_pairs(node)
@@ -456,6 +572,11 @@ def _builder(base):
     def sequence(loader, node):
         (value,) = loader.construct_yaml_seq(node)
         return value
+
+    def undefined(loader, node):
+        if _known_to_home_assistant(node.tag):
+            return _Foreign()
+        return loader.construct_undefined(node)
 
     def checked(tag, node):
         reason = _refusal(tag, node.value)
@@ -473,12 +594,15 @@ def _builder(base):
 
     def include(loader, node):
         if not isinstance(node.value, str):
+            if _include_replaced(node.tag):
+                return _Foreign()  # e.g. a file name with arguments
             raise _Refused("include_without_name", node.start_mark)
         checked("!include", node)
         value = _Included(node.value)
         value.tag = node.tag
         return value
 
+    Builder.add_constructor(None, undefined)
     Builder.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
     Builder.add_constructor(yaml.resolver.BaseResolver.DEFAULT_SEQUENCE_TAG, sequence)
     for name in ("!include", "!include_dir_list", "!include_dir_merge_list", "!include_dir_named",
@@ -579,27 +703,28 @@ class _Types:
                     return "unknown", None, file, mark
                 content = self.load(target)
                 return self.resolve({} if content is None else content, target, None, seen)
-            prefix = f"{target}/" if target else ""
-            names = sorted(name for name in self.sources if name.startswith(prefix)
-                           and not any(part.startswith(".") for part in name[len(prefix):].split("/")))
-            if value.tag == "!include_dir_list":
+            if value.tag in ("!include_dir_list", "!include_dir_merge_list"):
                 return "list", None, file, mark
-            if value.tag == "!include_dir_merge_list":
-                return "list", None, file, mark
-            entries: list[tuple[Any, Any, str, Any]] = []
-            for name in names:
+            # As Home Assistant builds it: a later file replaces what an earlier one named.
+            entries: dict[Any, tuple[Any, Any, str, Any]] = {}
+            for name in self.tree.ha_files(target):
+                if posixpath.basename(name) == SECRET_FILE:
+                    continue
                 if value.tag == "!include_dir_named":
                     include = _Included("/" + name)
                     include.tag = "!include"
-                    entries.append((posixpath.splitext(posixpath.basename(name))[0], include, "", None))
+                    key = posixpath.splitext(posixpath.basename(name))[0]
+                    entries[key] = (key, include if name in self.sources else _UNKNOWN, "", None)
+                elif name not in self.sources:
+                    entries.clear()  # not read: it may replace any of them
                 else:
                     kind, content, _, _ = self.resolve(self.load(name), name, None, seen)
                     if kind == "map":
-                        entries += content
-            return "map", entries, file, mark
+                        entries.update((item[0], item) for item in content)
+            return "map", list(entries.values()), file, mark
         if value is None:
             return "none", None, file, mark
-        if value is _UNKNOWN or isinstance(value, _Secret):
+        if value is _UNKNOWN or isinstance(value, (_Secret, _Foreign)):
             return "unknown", None, file, mark
         if isinstance(value, dict):
             marks = getattr(value, "marks", {})
@@ -647,6 +772,9 @@ class _Types:
             return
         for package in packages:
             kind, definition, file, mark = self.entry(package)
+            if _bad_package_name(package[0]):
+                # Where the name is written; a file of !include_dir_named names its package.
+                self.refuse("bad_package_name", *((package[2], package[3]) if package[2] else (file, mark)))
             if kind in ("list", "other", "none"):
                 self.refuse("bad_package", file, mark)
             elif kind == "map":
@@ -654,6 +782,16 @@ class _Types:
                     kind, content, file, mark = self.entry(domain)
                     if kind == "other":
                         self.refuse("bad_package", file, mark)
+
+
+def _bad_package_name(name: Any) -> bool:
+    """True for a package name Home Assistant refuses; False for what cannot be told."""
+    if isinstance(name, _Included) or not isinstance(name, (str, int, float, datetime.date, type(None))):
+        return False
+    try:
+        return name is None or _PACKAGE_NAME.fullmatch(str(name)) is None
+    except ValueError:  # a number too long to write out
+        return True
 
 
 def _compose(source: str, depth: int):
@@ -763,6 +901,8 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
             problem(origin, "scan_limit", rel)
             return
         raw, reason = tree.read(rel)
+        if reason == "secret_file":
+            return  # secrets.yaml under another name: not opened either
         if reason in ("missing", "unreadable_or_symlink", "outside_config") and origin is not None:
             problem(origin, reason, rel)
             return
@@ -829,7 +969,7 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
     try:
         visit(ROOT_FILE, 0, None)
         for name, (reason, mark) in _Types(tree, sources).check().items():
-            if seen[name]["status"] == "pass":
+            if name in seen and seen[name]["status"] == "pass":
                 where = {} if mark is None else {"line": mark.line + 1, "column": mark.column + 1}
                 seen[name].update(status="fail", reason=reason, **where)
         # Root *.yaml files the include graph does not reach are listed, never opened.

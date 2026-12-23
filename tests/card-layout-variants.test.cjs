@@ -187,7 +187,7 @@ test('household member: entity summary, separate meanings, spoken breakdown, no 
   assert.equal(text(root.querySelector('.hat-l-value')), '2 errors', 'the value is the error count, never added to warnings');
   assert.deepEqual(parts(root.querySelector('.hat-l-secondary')), ['1 warning', '6 of 9 files', 'checked 11:55']);
   assert.deepEqual([...root.querySelectorAll('.yc-part')].map(part => part.dataset.kind), ['warn', 'info', 'info']);
-  const spoken = 'YAML Checker: 2 files with a YAML syntax error, 1 file could not be checked, 6 of 9 files checked, checked 11:55';
+  const spoken = 'YAML Checker: 2 files with a YAML error, 1 file could not be checked, 6 of 9 files checked, checked 11:55';
   assert.equal(label(root), spoken);
   assert.equal(root.querySelector('[data-hat-open]').getAttribute('title'), spoken);
   assert.equal(text(root.querySelector('.yc-v-short')), '2');
@@ -222,7 +222,7 @@ test('state colours: red only for syntax errors, amber for unchecked files, neut
     // whole include graph checked is still green, and they are not in the total.
     [{ notCovered: 0, outside: 5, files: '54' }, 'ok', 'No errors', ['54 files', 'checked 11:55'], 'mdi:file-check-outline', '0'],
     // The error counter disabled by the user: the problem sensor still says it.
-    [{ omit: ['errors'], problem: 'on' }, 'error', 'syntax error', ['6 files', 'checked 11:55'], 'mdi:file-alert-outline', '—'],
+    [{ omit: ['errors'], problem: 'on' }, 'error', 'YAML error', ['6 files', 'checked 11:55'], 'mdi:file-alert-outline', '—'],
     // Before the first scan every sensor is unknown: nothing is claimed.
     [{ errors: 'unknown', warnings: 'unknown', files: 'unknown', checked: 'unknown', problem: 'unknown' }, 'idle', 'Not checked yet', [], 'mdi:file-code-outline', '—'],
     [{ checked: '2026-12-04T07:00:00.000Z' }, 'ok', 'No errors', ['6 files', /^checked (4 Dec|Dec 4),? 08:00$/], 'mdi:file-check-outline', '0'],
@@ -267,14 +267,14 @@ test('state colours: red only for syntax errors, amber for unchecked files, neut
 test('Polish summary wording, plural forms and spoken breakdown', async t => {
   const { mount } = shell(t);
   const cases = [
-    [{ errors: '1', problem: 'on', files: '1' }, '1 błąd', ['1 plik', 'sprawdzono 11:55'], 'YAML Checker: 1 plik z błędem składni YAML, sprawdzono 1 plik, sprawdzono 11:55'],
-    [{ errors: '3', warnings: '2', problem: 'on' }, '3 błędy', ['2 ostrzeżenia', '6 plików', 'sprawdzono 11:55'], 'YAML Checker: 3 pliki z błędem składni YAML, 2 pliki bez sprawdzenia, sprawdzono 6 plików, sprawdzono 11:55'],
+    [{ errors: '1', problem: 'on', files: '1' }, '1 błąd', ['1 plik', 'sprawdzono 11:55'], 'YAML Checker: 1 plik z błędem YAML, sprawdzono 1 plik, sprawdzono 11:55'],
+    [{ errors: '3', warnings: '2', problem: 'on' }, '3 błędy', ['2 ostrzeżenia', '6 plików', 'sprawdzono 11:55'], 'YAML Checker: 3 pliki z błędem YAML, 2 pliki bez sprawdzenia, sprawdzono 6 plików, sprawdzono 11:55'],
     [{ errors: '5', warnings: '5', problem: 'on', files: '22' }, '5 błędów', ['5 ostrzeżeń', '22 pliki', 'sprawdzono 11:55'], null],
-    [{ notCovered: 0, files: '59' }, 'Bez błędów', ['59 plików', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 59 plików, sprawdzono 11:55'],
-    [{ notCovered: 5, files: '54' }, 'Niepełny skan', ['54 z 59 plików', 'sprawdzono 11:55'], 'YAML Checker: w sprawdzonych plikach nie ma błędów składni YAML, skan jest niepełny, sprawdzono 54 z 59 plików, sprawdzono 11:55'],
-    [{ notCovered: 0, outside: 5, files: '54' }, 'Bez błędów', ['54 pliki', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 54 pliki, sprawdzono 11:55'],
+    [{ notCovered: 0, files: '59' }, 'Bez błędów', ['59 plików', 'sprawdzono 11:55'], 'YAML Checker: bez błędów YAML, sprawdzono 59 plików, sprawdzono 11:55'],
+    [{ notCovered: 5, files: '54' }, 'Niepełny skan', ['54 z 59 plików', 'sprawdzono 11:55'], 'YAML Checker: w sprawdzonych plikach nie ma błędów YAML, skan jest niepełny, sprawdzono 54 z 59 plików, sprawdzono 11:55'],
+    [{ notCovered: 0, outside: 5, files: '54' }, 'Bez błędów', ['54 pliki', 'sprawdzono 11:55'], 'YAML Checker: bez błędów YAML, sprawdzono 54 pliki, sprawdzono 11:55'],
     [{ notCovered: 1, files: '0' }, 'Nie sprawdzono', ['0 z 1 pliku', 'sprawdzono 11:55'], null],
-    [{ notCovered: null, files: '4' }, 'Niepełny skan', ['4 pliki główne', 'sprawdzono 11:55'], 'YAML Checker: w sprawdzonych plikach nie ma błędów składni YAML, skan jest niepełny, sprawdzono 4 pliki główne, bez plików dołączanych, sprawdzono 11:55'],
+    [{ notCovered: null, files: '4' }, 'Niepełny skan', ['4 pliki główne', 'sprawdzono 11:55'], 'YAML Checker: w sprawdzonych plikach nie ma błędów YAML, skan jest niepełny, sprawdzono 4 pliki główne, bez plików dołączanych, sprawdzono 11:55'],
     [{ notCovered: null, files: '5' }, 'Niepełny skan', ['5 plików głównych', 'sprawdzono 11:55'], null],
   ];
   for (const [values, value, secondary, spoken] of cases) {
@@ -296,7 +296,7 @@ test('compact shows the parts on their own line; narrow sizes show the tool icon
   const card = mount(smallHass(contract({ errors: '2', problem: 'on' })).hass, { variant: 'compact', name: 'Config' });
   await flush();
   assert.deepEqual(parts(card.shadowRoot.querySelector('.hat-l-summary')), ['6 files', 'checked 11:55']);
-  assert.equal(label(small(card)), 'Config: 2 files with a YAML syntax error, 6 files checked, checked 11:55', 'the custom name leads the spoken label');
+  assert.equal(label(small(card)), 'Config: 2 files with a YAML error, 6 files checked, checked 11:55', 'the custom name leads the spoken label');
   const css = card.shadowRoot.querySelector('style').textContent;
   assert.match(css, /@container \(max-width:140px\)\{\.hat-l-line \.hat-l-value\{display:none\}\.yc-v-short\{display:inline-flex\}\}/);
   assert.match(css, /@container \(max-width:90px\)\{\.yc-v-short ha-icon\{display:inline-flex\}\}/);

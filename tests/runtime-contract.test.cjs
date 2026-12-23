@@ -459,7 +459,7 @@ test('include-graph scan: problems first, includes at file and line, checked fil
   assert.match(includes[1], /configuration\.yaml 10:6 !include ⚠️ Outside the configuration folder — rejected/);
   const folded = box.querySelector('details[data-file-passed]');
   assert.equal(folded.open, false);
-  assert.equal(folded.querySelector('summary').textContent, 'Syntax valid: 53');
+  assert.equal(folded.querySelector('summary').textContent, 'No errors: 53');
   assert.equal(folded.querySelectorAll('.file-item').length, 53);
   const note = box.querySelector('[data-not-covered]').textContent.replace(/\s+/g, ' ');
   assert.match(note, /Scan coverage/);
@@ -476,7 +476,7 @@ test('include-graph scan: problems first, includes at file and line, checked fil
     box.innerHTML = instance._renderScanResult({ ...r, outsideGraph: outside });
     assert.match(box.querySelector('[data-not-covered]').textContent, new RegExp(words));
   }
-  assert.equal(box.querySelector('details[data-file-passed] summary').textContent, 'Składnia poprawna: 53');
+  assert.equal(box.querySelector('details[data-file-passed] summary').textContent, 'Bez błędów: 53');
   assert.equal(box.querySelectorAll('.file-list-header')[box.querySelectorAll('.file-list-header').length - 1].textContent,
     'Pliki YAML poza konfiguracją (HA ich nie wczytuje)');
   // The whole graph checked.

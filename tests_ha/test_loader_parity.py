@@ -219,6 +219,23 @@ TYPES = {
 }
 
 
+# Folder includes and package names, judged by async_hass_config_yaml as well.
+M = "homeassistant:\n  packages: !include_dir_merge_named p\n"
+TYPES_544 = {
+    "yml_is_no_member": {ROOT: P, "p/a.yaml": "automation: !include a/auto.yml\n", "p/a/auto.yml": "- alias: x\n  triggers: []\n  actions: []\n"},
+    "inc_is_no_member": {ROOT: M, "p/a.yaml": "one:\n  shell_command: !include c.inc\n", "p/c.inc": "a: ls\n"},
+    "last_of_a_name_wins": {ROOT: P, "p/a.yaml": "text\n", "p/z/a.yaml": "sun:\n"},
+    "last_of_a_name_is_wrong": {ROOT: P, "p/a.yaml": "sun:\n", "p/z/a.yaml": "text\n"},
+    "merged_later_wins": {ROOT: M, "p/a.yaml": "one: [1]\n", "p/z/a.yaml": "one:\n  sun:\n"},
+    **{f"package_name_{name}": {ROOT: P, f"p/{name}.yaml": "sun:\n"}
+       for name in ("my-package", "Kuchnia", "a__b", "_a", "a_", "łazienka", "a b", "ok_1", "2024")},
+    "package_name_number": {ROOT: "homeassistant:\n  packages:\n    2024:\n      sun:\n"},
+    "package_name_boolean": {ROOT: "homeassistant:\n  packages:\n    on:\n      sun:\n"},
+    "package_name_inline": {ROOT: "homeassistant:\n  packages:\n    my-pkg: !include x.yaml\n", "x.yaml": "sun:\n"},
+}
+TYPES.update(TYPES_544)
+
+
 @pytest.mark.parametrize("name", TYPES)
 async def test_types_agree_with_home_assistant(name: str, hass, tmp_path: Path, caplog) -> None:
     os.environ["YC_PARITY_SET"] = "x"
@@ -235,3 +252,18 @@ async def test_types_agree_with_home_assistant(name: str, hass, tmp_path: Path, 
     result = await hass.async_add_executor_job(syntax.scan_files, tmp_path)
     failed = [row["file"] for row in result["files"] if row["status"] == "fail"]
     assert accepts is not bool(failed), (accepts, failed)
+
+
+def test_a_tag_an_add_on_registers_in_the_loader(tmp_path: Path) -> None:
+    loader = sys.modules.get("annotatedyaml.loader") or sys.modules[load_yaml.__module__]
+    classes = (loader.FastSafeLoader, loader.PythonSafeLoader)
+    saved = [dict(cls.yaml_constructors) for cls in classes]
+    (tmp_path / ROOT).write_text("a: !yc_addon x\n")
+    try:
+        loader.add_constructor("!yc_addon", lambda loader, node: node.value)
+        load_yaml(str(tmp_path / ROOT))
+        assert [row["status"] for row in syntax.scan_files(tmp_path)["files"]][0] == "pass"
+    finally:
+        for cls, constructors in zip(classes, saved):
+            cls.yaml_constructors = constructors
+    assert [row["status"] for row in syntax.scan_files(tmp_path)["files"]][0] == "fail"

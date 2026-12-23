@@ -1640,11 +1640,12 @@ function ycClockText(hass, stamp, now) {
 const YC_WORDS = {
   en: { name: 'YAML Checker', loading: 'Loading…', unavailable: 'Unavailable', disabled: 'Disabled', stateLines: { starting: 'Home Assistant is starting', not_loaded: 'YAML Checker is not loaded', disabled: 'YAML Checker is disabled', absent: 'The integration is not set up', entities_off: 'Its entities are disabled' }, notSetUp: 'Not set up', notSetUpSpoken: 'the YAML Checker integration is not set up',
     notChecked: 'Not checked yet', notCheckedSpoken: 'no file scan yet', noData: 'No data', noDataSpoken: 'scan result not available',
-    noErrors: 'No errors', noErrorsSpoken: 'no YAML syntax errors',
-    partial: 'Partial check', partialSpoken: 'no YAML syntax errors in the checked files, the check is not complete',
+    noErrors: 'No errors', noErrorsSpoken: 'no YAML errors',
+    partial: 'Partial check', partialSpoken: 'no YAML errors in the checked files, the check is not complete',
     nothing: 'Not checked', nothingSpoken: 'no file was checked',
-    errors: n => ycPlural(n, false, ['error', 'errors']), errorsSpoken: n => ycPlural(n, false, ['file with a YAML syntax error', 'files with a YAML syntax error']),
-    problem: 'syntax error',
+    errors: n => ycPlural(n, false, ['error', 'errors']), errorsSpoken: n => ycPlural(n, false, ['file with a YAML error', 'files with a YAML error']),
+    problem: 'YAML error',
+    secrets: 'secrets not checked',
     warnings: n => ycPlural(n, false, ['warning', 'warnings']), warningsSpoken: n => ycPlural(n, false, ['file could not be checked', 'files could not be checked']),
     files: n => ycPlural(n, false, ['file', 'files']), filesSpoken: n => `${ycPlural(n, false, ['file', 'files'])} checked`,
     filesOf: (n, total) => `${n} of ${ycPlural(total, false, ['file', 'files'])}`,
@@ -1656,11 +1657,12 @@ const YC_WORDS = {
     checked: 'checked' },
   pl: { name: 'YAML Checker', loading: 'Wczytywanie…', unavailable: 'Niedostępna', disabled: 'Wyłączony', stateLines: { starting: 'Home Assistant się uruchamia', not_loaded: 'YAML Checker nie jest załadowany', disabled: 'YAML Checker jest wyłączony', absent: 'Integracja nie jest skonfigurowana', entities_off: 'Jego encje są wyłączone' }, notSetUp: 'Nieskonfigurowane', notSetUpSpoken: 'integracja YAML Checker nie jest skonfigurowana',
     notChecked: 'Jeszcze nie sprawdzono', notCheckedSpoken: 'jeszcze nie skanowano plików', noData: 'Brak danych', noDataSpoken: 'wynik skanu jest niedostępny',
-    noErrors: 'Bez błędów', noErrorsSpoken: 'bez błędów składni YAML',
-    partial: 'Niepełny skan', partialSpoken: 'w sprawdzonych plikach nie ma błędów składni YAML, skan jest niepełny',
+    noErrors: 'Bez błędów', noErrorsSpoken: 'bez błędów YAML',
+    partial: 'Niepełny skan', partialSpoken: 'w sprawdzonych plikach nie ma błędów YAML, skan jest niepełny',
     nothing: 'Nie sprawdzono', nothingSpoken: 'nie sprawdzono żadnego pliku',
-    errors: n => ycPlural(n, true, ['błąd', 'błędy', 'błędów']), errorsSpoken: n => `${ycPlural(n, true, ['plik', 'pliki', 'plików'])} z błędem składni YAML`,
-    problem: 'błąd składni',
+    errors: n => ycPlural(n, true, ['błąd', 'błędy', 'błędów']), errorsSpoken: n => `${ycPlural(n, true, ['plik', 'pliki', 'plików'])} z błędem YAML`,
+    problem: 'błąd YAML',
+    secrets: 'sekretów nie sprawdzono',
     warnings: n => ycPlural(n, true, ['ostrzeżenie', 'ostrzeżenia', 'ostrzeżeń']), warningsSpoken: n => `${ycPlural(n, true, ['plik', 'pliki', 'plików'])} bez sprawdzenia`,
     files: n => ycPlural(n, true, ['plik', 'pliki', 'plików']), filesSpoken: n => `sprawdzono ${ycPlural(n, true, ['plik', 'pliki', 'plików'])}`,
     // "z N" takes the genitive: z 1 pliku, z 59 plików.
@@ -1733,6 +1735,8 @@ function ycSummary(hass, options = {}) {
     parts.push({ kind: 'info', text }); spoken.push(said);
   }
   if (clock) { parts.push({ kind: 'info', text: `${w.checked} ${clock}` }); spoken.push(`${w.checked} ${clock}`); }
+  // The scan never opens secrets.yaml, whatever the verdict says.
+  if (data.secretUses > 0) spoken.push(w.secrets);
   const state = failing ? 'error' : warnings > 0 ? 'warn' : errors === 0 && complete ? 'ok' : 'idle';
   const icon = state === 'error' ? 'mdi:file-alert-outline' : state === 'warn' ? 'mdi:file-question-outline' : state === 'ok' ? 'mdi:file-check-outline' : idleIcon;
   // Narrow cards show the number the state is about: errors, or warnings when
@@ -2485,13 +2489,19 @@ function ycLastScanText(hass) {
 }
 // The scan never opens secrets.yaml, so "No errors" says nothing about whether
 // the secrets exist. A count only; no colour and no other verdict for it.
-function ycSecretsNote(uses, pl) {
+function ycSecretsNote(uses, pl, hass) {
   if (!(uses > 0)) return '';
-  return pl ? `Nie sprawdzono, czy sekrety istnieją (użycia !secret: ${uses}): skan nie otwiera secrets.yaml. Sprawdzi to kontrola konfiguracji Home Assistant: Narzędzia deweloperskie → YAML → Sprawdź konfigurację.`
-    : `Not checked: whether your secrets exist (!secret uses: ${uses}), because the scan never opens secrets.yaml. Home Assistant's configuration check does that: Developer tools → YAML → Check configuration.`;
+  // Newer Home Assistant has no Developer tools panel: its page is Settings → Tools.
+  const moved = !!hass?.panels && !hass.panels['developer-tools'];
+  const menu = pl ? (moved ? 'Ustawienia → Narzędzia' : 'Narzędzia deweloperskie') : (moved ? 'Settings → Tools' : 'Developer tools');
+  const check = hass?.user?.is_admin === false
+    ? (pl ? 'Może to sprawdzić administrator.' : 'An administrator can check it.')
+    : (pl ? `Sprawdź: ${menu} → YAML → Sprawdź konfigurację.` : `Check: ${menu} → YAML → Check configuration.`);
+  return pl ? `Nie sprawdzono, czy sekrety istnieją (użycia !secret: ${uses}). ${check}`
+    : `Not checked: whether your secrets exist (!secret uses: ${uses}). ${check}`;
 }
 function ycSecretsLine(hass, language) {
-  const note = ycSecretsNote(ycSummaryData(hass).secretUses, language === 'pl');
+  const note = ycSecretsNote(ycSummaryData(hass).secretUses, language === 'pl', hass);
   return note ? `<div data-yc-secrets>${_esc(note)}</div>` : '';
 }
 function ycLastScanLine(hass, language) {
@@ -3020,7 +3030,7 @@ class HAYamlChecker extends HTMLElement {
     if (!node) { this._render(); return; }
     const state = ycSummary(this._hass).state;
     if (node.dataset.state !== state) node.dataset.state = state;
-    const secrets = ycSecretsNote(ycSummaryData(this._hass).secretUses, this._lang === 'pl');
+    const secrets = ycSecretsNote(ycSummaryData(this._hass).secretUses, this._lang === 'pl', this._hass);
     if (secrets !== (node.querySelector('[data-yc-secrets]')?.textContent || '')) { this._render(); return; }
     const span = node.querySelector('[data-yc-last-scan-text]');
     if (span && span.textContent !== text) span.textContent = text;
@@ -4760,8 +4770,8 @@ ${_RESPONSIVE_CONTROL_CSS}
         ${r.configDir ? `<div class="note-box">📁 ${this._t.configDirLabel}: <code>${this._esc(r.configDir)}</code></div>` : ''}
         ${r.logWarnings > 0 ? `<div class="note-box">⚠️ ${this._t.logWarnings}: ${this._esc(r.logWarnings)}</div>` : ''}
       ` : ''}
-      <div class="file-list-header" style="margin-top:12px;">${r.graph ? (this._lang === 'pl' ? 'Pliki konfiguracji — składnia YAML od configuration.yaml przez !include' : 'Config files — YAML syntax from configuration.yaml through !include') : r.fileSyntaxAvailable ? (this._lang === 'pl' ? 'Pliki konfiguracji — składnia YAML najwyższego poziomu' : 'Config files — top-level YAML syntax') : this._t.configFilesNote}</div>
-      ${r.secretUses > 0 ? `<div class="note-box" data-secrets-unchecked role="status">ℹ️ ${this._esc(ycSecretsNote(r.secretUses, this._lang === 'pl'))}</div>` : ''}
+      <div class="file-list-header" style="margin-top:12px;">${r.graph ? (this._lang === 'pl' ? 'Pliki konfiguracji — błędy YAML od configuration.yaml przez !include' : 'Config files — YAML errors from configuration.yaml through !include') : r.fileSyntaxAvailable ? (this._lang === 'pl' ? 'Pliki konfiguracji — składnia YAML najwyższego poziomu' : 'Config files — top-level YAML syntax') : this._t.configFilesNote}</div>
+      ${r.secretUses > 0 && !(ycLastScanText(this._hass) && ycSummaryData(this._hass).secretUses > 0) ? `<div class="note-box" data-secrets-unchecked role="status">ℹ️ ${this._esc(ycSecretsNote(r.secretUses, this._lang === 'pl', this._hass))}</div>` : ''}
       ${r.graph ? this._renderGraphFiles(r) : `<div class="file-list">
         ${r.files.map(f => this._renderFileRow(f)).join('')}
       </div>`}
@@ -4810,7 +4820,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       ${problems.length ? `<div class="file-list-header" style="margin-top:12px;">${pl ? 'Odwołania !include, których nie sprawdzono' : 'Includes that were not followed'}</div>
       <div class="file-list" data-include-problems>${this._rows(problems, item => includeRow(item, '⚠️'), r.includeProblemsTotal ?? problems.length)}</div>` : ''}
       ${notes.length ? `<div class="file-list" data-include-notes style="margin-top:12px;">${this._rows(notes, item => includeRow(item, 'ℹ️'), r.includeNotesTotal ?? notes.length)}</div>` : ''}
-      ${passed.length ? `<details class="file-list" data-file-passed style="margin-top:12px;"><summary>${pl ? `Składnia poprawna: ${passed.length}` : `Syntax valid: ${passed.length}`}</summary>${this._rows(passed, f => this._renderFileRow(f))}</details>` : ''}
+      ${passed.length ? `<details class="file-list" data-file-passed style="margin-top:12px;"><summary>${pl ? `Bez błędów: ${passed.length}` : `No errors: ${passed.length}`}</summary>${this._rows(passed, f => this._renderFileRow(f))}</details>` : ''}
       ${orphans.length ? `<div class="file-list-header" style="margin-top:12px;">${r.listIncomplete ? (pl ? 'Pliki YAML, o których nie wiadomo, czy HA je wczytuje (nie sprawdzone)' : 'YAML files it is not known whether HA loads (not checked)') : pl ? 'Pliki YAML poza konfiguracją (HA ich nie wczytuje)' : 'YAML files outside the configuration (HA does not load them)'}</div>
       <div class="file-list" data-file-outside>${this._rows(orphans, f => this._renderFileRow(f))}</div>` : ''}
     `;
@@ -4822,8 +4832,8 @@ ${_RESPONSIVE_CONTROL_CSS}
     const pl = this._lang === 'pl';
     const few = n => n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
     const plFiles = n => n === 1 ? 'plik' : few(n) ? 'pliki' : 'plików';
-    const configCheck = pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Konfiguracja (ten skan sprawdza składnię YAML, nie schemat integracji).'
-      : 'Whether Home Assistant accepts the configuration: use the Config tab (this scan checks YAML syntax, not integration schemas).';
+    const configCheck = pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Konfiguracja (ten skan sprawdza, czy pliki YAML się wczytają, nie schemat integracji).'
+      : 'Whether Home Assistant accepts the configuration: use the Config tab (this scan checks that the YAML files load, not integration schemas).';
     let items, heading;
     if (r.graph) {
       // 5.4 integration: the include graph is followed; say what is left.
@@ -4870,7 +4880,8 @@ ${_RESPONSIVE_CONTROL_CSS}
   _fileStatusLabel(status, reason) {
     // A reason on an error: it parses, but Home Assistant would not load it.
     if (status === 'fail' && reason && reason !== 'invalid_encoding') return this._lang === 'pl' ? 'błąd' : 'error';
-    const labels = {pass: ['składnia poprawna', 'syntax valid'], fail: ['błąd składni', 'syntax error'],
+    // The include graph is judged as Home Assistant loads it; a 5.3 integration only parsed.
+    const labels = {pass: this._scanResult?.graph ? ['bez błędów', 'no errors'] : ['składnia poprawna', 'syntax valid'], fail: ['błąd składni', 'syntax error'],
       skipped: ['pominięty', 'skipped'], unknown: ['niezweryfikowany', 'not verified']};
     return (labels[status] || labels.unknown)[this._lang === 'pl' ? 0 : 1];
   }
@@ -4886,6 +4897,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       include_without_name: ['Znacznik !include bez nazwy pliku', 'Include tag without a file name'],
       not_a_mapping: ['Potrzebne są pary „nazwa: wartość”, a nie lista ani pojedyncza wartość', 'name: value pairs are needed here, not a list or a single value'],
       bad_package: ['Home Assistant nie użyje tego pakietu: zły typ', 'Home Assistant cannot use this package: wrong type'],
+      bad_package_name: ['Zła nazwa pakietu: dozwolone są litery a–z, cyfry i pojedyncze _ między nimi', 'Invalid package name: use a–z, 0–9 and single _ between them'],
       missing: ['Brak pliku', 'File is missing'],
       unreadable_or_symlink: ['Plik niedostępny lub dowiązanie symboliczne', 'Unreadable file or symbolic link'],
       not_regular_file: ['To nie jest zwykły plik', 'Not a regular file'],
