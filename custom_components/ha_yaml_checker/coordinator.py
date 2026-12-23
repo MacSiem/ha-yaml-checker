@@ -21,8 +21,9 @@ ISSUE_ID = "yaml_syntax_error"
 # 5.4.3: repairs only where the person must act on a file.
 ISSUE_CONFIG_UNREADABLE = "config_unreadable"
 ISSUE_INCLUDE_PROBLEM = "include_problem"
-# hass.data: files behind the syntax error repair, and what could not be
-# followed when they were last seen. As the repair, it outlives a reload only.
+# hass.data: files behind the syntax error repair with their chains (see
+# error_files). It outlives a reload; after a restart it starts from the
+# stored memory of the notification, so both come back together.
 REPAIR_FILES = f"{DOMAIN}_repair_files"
 ISSUE_IDS = (ISSUE_ID, ISSUE_CONFIG_UNREADABLE, ISSUE_INCLUDE_PROBLEM)
 # Includes Home Assistant itself refuses: a file that includes itself again,
@@ -122,13 +123,12 @@ def async_withdraw_repairs(hass: HomeAssistant) -> None:
 @callback
 def async_update_repairs(hass: HomeAssistant, result: dict[str, Any] | None) -> None:
     """Create or remove the repairs for one finished scan."""
-    known, before = hass.data.get(REPAIR_FILES, (set(), set()))
-    failing, unchecked, blocked = error_files(result, known, before)
-    hass.data[REPAIR_FILES] = (failing | unchecked, before if unchecked else blocked)
-    if failing:
+    failing, unchecked = error_files(result, hass.data.get(REPAIR_FILES, {}))
+    hass.data[REPAIR_FILES] = files = failing | unchecked
+    if files:
         ir.async_create_issue(hass, DOMAIN, ISSUE_ID, is_fixable=False,
             severity=ir.IssueSeverity.WARNING, translation_key="yaml_syntax_error")
-    elif not unchecked:
+    else:
         # Every file that had an error is correct or gone; other warnings do not matter.
         ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
     rows = [row for row in (result or {}).get("files", []) if isinstance(row, dict)]

@@ -218,21 +218,23 @@ async def _async_send(hass, shared: _Shared, service: str, sending: _Sending, ti
     _hand_over(hass, shared, service)
 
 
-def _clean_memory(data) -> tuple[list[str], list[str], list[str], dict[str, dict[str, Any]]]:
-    """(files announced, blocked, files the user closed, phones still waiting) from the stored memory.
+def _clean_memory(data) -> tuple[dict[str, list[str]], list[str], dict[str, dict[str, Any]]]:
+    """(files announced with their chains, files the user closed, phones still waiting) from the stored memory.
 
     {"version": 1, "notified": [config-relative file names]}, and only when
-    needed "blocked": [names] (see error_files; otherwise the announced files),
+    needed "chains": {name: [names]} (see error_files; otherwise no chain),
     "dismissed": [names] and "pending": {service: {"failures", "at"}}.
     5.4.3 wrote and reads the first two keys only.
     """
     if not isinstance(data, dict) or data.get("version") != STORE_VERSION or not isinstance(data.get("notified"), list):
-        return [], [], [], {}
+        return {}, [], {}
     files = sorted({item for item in data["notified"] if isinstance(item, str)})
     if not files:
-        return [], [], [], {}
-    blocked = data.get("blocked")
-    blocked = sorted({item for item in blocked if isinstance(item, str)}) if isinstance(blocked, list) else files
+        return {}, [], {}
+    chains = data.get("chains")
+    chains = chains if isinstance(chains, dict) else {}
+    known = {name: [link for link in chains[name] if isinstance(link, str)] if isinstance(chains.get(name), list) else []
+             for name in files}
     pending = {}
     stored = data.get("pending")
     for service, state in (stored.items() if isinstance(stored, dict) else ()):
@@ -242,7 +244,7 @@ def _clean_memory(data) -> tuple[list[str], list[str], list[str], dict[str, dict
                                 "at": float(at) if type(at) in (int, float) else None}
     closed = data.get("dismissed")
     closed = sorted({item for item in closed if item in files}) if isinstance(closed, list) else []
-    return files, blocked, closed, pending
+    return known, closed, pending
 
 
 class ErrorNotifier:
@@ -252,8 +254,7 @@ class ErrorNotifier:
         self.hass, self._store, self.panel, self._clock = hass, store, panel, clock
         self.config = notification_config(options)
         self._shared: _Shared = hass.data.setdefault(SHARED, _Shared())
-        self._notified: list[str] = []
-        self._blocked: list[str] = []
+        self._files: dict[str, list[str]] = {}
         # Files on the notification the user closed; shown again only with another one.
         self._dismissed: list[str] = []
         self._pending: dict[str, dict[str, Any]] = {}
@@ -273,7 +274,7 @@ class ErrorNotifier:
             _LOGGER.warning("YAML Checker: notification memory unreadable; starting empty")
             data = None
         self._saved = data
-        self._notified, self._blocked, self._dismissed, pending = _clean_memory(data)
+        self._files, self._dismissed, pending = _clean_memory(data)
         self._pending = {name: state for name, state in pending.items() if name in self.config["notify_services"]}
         self._listen()
         self._shared.notifier = self
@@ -316,8 +317,8 @@ class ErrorNotifier:
 
     def _closed_by_user(self) -> None:
         self.hass.data.pop(SHOWN, None)
-        if self._dismissed != self._notified:
-            self._dismissed = list(self._notified)
+        if self._dismissed != self.notified:
+            self._dismissed = list(self.notified)
             # At once: a restart may come before the next scan.
             self.hass.async_create_task(self._save(), f"{DOMAIN}_notification_closed")
 
@@ -344,12 +345,18 @@ class ErrorNotifier:
 
     @property
     def notified(self) -> list[str]:
-        return list(self._notified)
+        return sorted(self._files)
+
+    @property
+    def files(self) -> dict[str, list[str]]:
+        """Announced files with their chains (see error_files)."""
+        return dict(self._files)
 
     def _memory(self) -> dict[str, Any]:
-        data: dict[str, Any] = {"version": STORE_VERSION, "notified": list(self._notified)}
-        if self._notified and self._blocked != self._notified:
-            data["blocked"] = list(self._blocked)
+        data: dict[str, Any] = {"version": STORE_VERSION, "notified": self.notified}
+        chains = {name: list(chain) for name, chain in sorted(self._files.items()) if chain}
+        if chains:
+            data["chains"] = chains
         if self._dismissed:
             data["dismissed"] = list(self._dismissed)
         if self._pending:
@@ -372,8 +379,8 @@ class ErrorNotifier:
     async def _forget(self) -> None:
         async_withdraw(self.hass)
         self._drop_retry()
-        had_memory = bool(self._notified)
-        self._notified, self._blocked, self._dismissed, self._pending = [], [], [], {}
+        had_memory = bool(self.notified)
+        self._files, self._dismissed, self._pending = {}, [], {}
         self._confirmed = False
         if had_memory or self._saved is not None:
             await self._save()
@@ -388,7 +395,7 @@ class ErrorNotifier:
                 # later announces the errors that are there at that moment.
                 await self._forget()
                 return False
-            failing, unchecked, blocked = error_files(result, self._notified, self._blocked)
+            failing, unchecked = error_files(result, self._files)
             self._confirmed = bool(failing)
             if not failing and not unchecked:
                 # A scan that could not read configuration.yaml says nothing.
@@ -396,26 +403,24 @@ class ErrorNotifier:
                 if any(row.get("file") == ROOT_FILE and row.get("status") == "pass" for row in rows):
                     await self._forget()
                 return False
-            new = bool(failing - set(self._notified))
-            self._notified = sorted(failing | unchecked)
-            if not unchecked:
-                self._blocked = sorted(blocked)
-            self._dismissed = [name for name in self._dismissed if name in self._notified]
+            new = bool(failing.keys() - self._files.keys())
+            self._files = failing | unchecked
+            self._dismissed = [name for name in self._dismissed if name in self.notified]
             if new:
                 self._shared.round += 1
                 self._pending = {name: dict(_NOT_TRIED) for name in self.config["notify_services"]}
-            if self._dismissed != self._notified:
+            if self._dismissed != self.notified:
                 self._show()
             elif SHOWN in self.hass.data:
                 # The new error is corrected; the user has closed the rest before.
                 async_withdraw(self.hass)
-            # Before sending, so a restart in the middle neither repeats nor loses it.
+            # Before sending: a restart in the middle may repeat a message, but never lose it.
             await self._save()
             self._send_pending()
             return new
 
     def _texts(self) -> tuple[str, str]:
-        return texts([{"file": name} for name in self._notified], language(self.hass), panel=self.panel)
+        return texts([{"file": name} for name in self.notified], language(self.hass), panel=self.panel)
 
     def _show(self) -> None:
         """Create, bring back after a restart or replace a changed text. Never phones."""

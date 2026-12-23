@@ -1497,10 +1497,11 @@ function ycAskEntry(card) {
     setTimeout(() => tell('_askEntry'), delay + 50);
   }).finally(() => { clearTimeout(timer); record.wire = false; tell('_entryAnswered'); });
 }
-// Home Assistant answered "not loaded": what the entry said before is outdated.
-function ycForgetEntry(hass) {
-  const record = ycEntryRecord(hass);
-  if (record && !record.wire && !record.failures) { record.value = null; record.next = 0; }
+// Home Assistant answered "not loaded": what the entry said before may be outdated.
+function ycCheckEntry(card) {
+  const record = ycEntryRecord(card._hass);
+  if (record && !record.wire && !record.failures) { if (record.value === 'loaded') record.value = null; record.next = 0; }
+  ycAskEntry(card);
 }
 const YC_STATE_TEXTS = {
   starting: { en: ['Home Assistant is starting'], pl: ['Home Assistant się uruchamia'] },
@@ -1523,12 +1524,14 @@ function ycStateText(hass, state, pl) {
   const [admin, member] = YC_STATE_TEXTS[state][pl ? 'pl' : 'en'];
   return hass?.user?.is_admin === true && hass.user.is_active !== false ? admin : member || admin;
 }
-// The states the full card has a line for. Its other checks work without the
-// integration, so nothing is said while the reason is not known.
+// The states the full card has a line for. The card works on its own, so a
+// missing integration is no fault: only a check that needs it says so.
 function ycFullState(hass) {
   const state = ycIntegration(hass);
-  return ['not_loaded', 'disabled', 'absent'].includes(state) || (state === 'starting' && (ycInstalled(hass) || ycPresence(hass) === 'restored')) ? state : null;
+  return ['not_loaded', 'disabled'].includes(state) || (state === 'starting' && (ycInstalled(hass) || ycPresence(hass) === 'restored')) ? state : null;
 }
+const ycNeedsIntegration = hass => { const state = ycIntegration(hass); return state === 'absent' || (state === 'unknown' && !ycInstalled(hass)); };
+const ycNeedsText = pl => pl ? 'Do tego sprawdzenia potrzebna jest opcjonalna integracja YAML Checker.' : 'This check needs the optional YAML Checker integration.';
 const ycLoaded = hass => ycIntegration(hass) === 'entities_off'
   || Object.values(ycEntities(hass) || {}).some(id => id && hass.states?.[id] && hass.states[id].state !== 'unavailable');
 // Entities named in the card's own YAML that Home Assistant does not have.
@@ -2930,7 +2933,7 @@ class HAYamlChecker extends HTMLElement {
     const root = this.shadowRoot;
     if (!root.querySelector('.card')) return;
     // Loaded again: what an earlier check said about it is no longer true.
-    let changed = ycStatusLines(this) !== this._statusLines;
+    let changed = ycStatusLines(this) !== this._statusLines || ycNeedsIntegration(this._hass) !== this._needsIntegration;
     if (ycLoaded(this._hass)) {
       if (this._scanResult?.notLoaded) { this._scanResult = null; this._invalidateReportSource('files'); changed = true; }
       if (this._pasteSyntax?.reason === 'not_loaded') { this._pasteSyntax = this._pasteErrors = this._pasteValidatedValue = null; this._invalidateReportSource('paste'); changed = true; }
@@ -3328,7 +3331,7 @@ class HAYamlChecker extends HTMLElement {
     this._renderSmall();
     let failure = null;
     try { await hass.callService(YC_DOMAIN, 'scan', {}); } catch (error) { failure = error || {}; }
-    if (this._isNotLoaded(failure)) ycForgetEntry(hass);
+    if (this._isNotLoaded(failure)) ycCheckEntry(this);
     // Another user, role or connection now: the answer is not theirs.
     if (epoch !== this._requestEpoch) return;
     this._smallScanBusy = false;
@@ -3485,7 +3488,7 @@ class HAYamlChecker extends HTMLElement {
     return error?.code === 'not_loaded' || (error?.translation_key === 'not_loaded' && error?.translation_domain === YC_DOMAIN);
   }
 
-  _notLoadedMessage() { return ycStateText(this._hass, ycFullState(this._hass) || 'not_loaded', this._lang === 'pl'); }
+  _notLoadedMessage() { return ycNeedsIntegration(this._hass) ? ycNeedsText(this._lang === 'pl') : ycStateText(this._hass, ycFullState(this._hass) || 'not_loaded', this._lang === 'pl'); }
 
   _askEntry() { ycAskEntry(this); }
 
@@ -3845,7 +3848,7 @@ class HAYamlChecker extends HTMLElement {
           if (!context.current()) return;
           // File syntax stays unknown when the parser cannot run.
           notLoaded = this._isNotLoaded(error);
-          if (notLoaded) ycForgetEntry(this._hass);
+          if (notLoaded) ycCheckEntry(this);
           if (!notLoaded) syntaxCause = error || {};
         }
       }
@@ -3951,7 +3954,7 @@ class HAYamlChecker extends HTMLElement {
     } catch (error) {
       if (!context.current() || sequence !== this._pasteCheckSeq) return;
       const unsupported = ['unauthorized', 'unknown_command'].includes(error?.code);
-      if (this._isNotLoaded(error)) ycForgetEntry(this._hass);
+      if (this._isNotLoaded(error)) ycCheckEntry(this);
       this._pasteSyntax = this._isNotLoaded(error) ? { status: 'unavailable', reason: 'not_loaded' }
         : { status: unsupported ? 'unsupported' : 'unavailable' };
     }
@@ -4420,7 +4423,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           <button type="button" id="btn-export-report" ${this._legacyCompactView() ? 'hidden' : ''} class="btn btn-secondary" style="min-width:44px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:break-word">${this._lang === 'pl' ? 'Eksport raportu' : 'Export report'}</button>
           <button type="button" id="btn-guide" class="btn btn-secondary" ${this._legacyCompactView() || !this._guideVisible() ? 'hidden' : ''} aria-label="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}" title="${this._lang === 'pl' ? 'Poradnik' : 'Guide'}">?</button>
         </div>
-        ${ycCopyNotice(this)}${this._statusLines = ycStatusLines(this)}${ycLastScanLine(this._hass, this._lang)}
+        ${ycCopyNotice(this)}${(this._needsIntegration = ycNeedsIntegration(this._hass), this._statusLines = ycStatusLines(this))}${ycLastScanLine(this._hass, this._lang)}
         <div class="tabs ${this._legacyCompactView() ? 'compact-hidden' : ''}" id="tabs" role="tablist">
           ${['config-check','entity-validator','file-scanner','paste-validate','template-tester'].filter(t => this._visibleTabs().includes(t)).map(t => `
             <button class="tab-btn${t===this._activeTab?' active':''}" data-tab="${t}" role="tab" aria-selected="${t===this._activeTab}" aria-label="${{
@@ -4639,7 +4642,7 @@ ${_RESPONSIVE_CONTROL_CSS}
     return `
       ${r.error ? `<div class="error-box">⚠️ ${this._t.partialError}: ${this._esc(r.cause ? this._errorMessage(r.cause) : r.error)}</div>` : ''}
       ${r.syntaxCause ? `<div class="error-box" data-syntax-error role="status">⚠️ ${this._lang === 'pl' ? 'Nie sprawdzono składni plików.' : 'File syntax was not checked.'} ${this._esc(this._errorMessage(r.syntaxCause))}</div>` : ''}
-      ${r.notLoaded && !ycFullState(this._hass) ? `<div class="error-box" data-not-loaded role="status">⚠️ ${this._esc(this._notLoadedMessage())}</div>` : ''}
+      ${ycNeedsIntegration(this._hass) ? `<div class="note-box" data-needs-integration role="status">ℹ️ ${this._lang === 'pl' ? 'Nie sprawdzono składni plików.' : 'File syntax was not checked.'} ${ycNeedsText(this._lang === 'pl')}</div>` : r.notLoaded && !ycFullState(this._hass) ? `<div class="error-box" data-not-loaded role="status">⚠️ ${this._esc(this._notLoadedMessage())}</div>` : ''}
       ${r.haVersion ? `
         <div class="stats-grid system-stats">
           <div class="stat-card"><div class="stat-value">${this._esc(r.haVersion)}</div><div class="stat-label">${this._t.haVersion}</div></div>
@@ -4811,6 +4814,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           : 'YAML syntax not verified: the text has over 20,000 YAML elements, so the HA parser did not check it. Check the file in the Files tab.')
       : syntax?.reason === 'not_loaded'
         ? `${this._lang === 'pl' ? 'Składnia YAML niezweryfikowana.' : 'YAML syntax not verified.'}${ycFullState(this._hass) ? '' : ` ${this._notLoadedMessage()}`}`
+      : ycNeedsIntegration(this._hass) ? `${this._lang === 'pl' ? 'Składnia YAML niezweryfikowana.' : 'YAML syntax not verified.'} ${ycNeedsText(this._lang === 'pl')}`
       : (this._lang === 'pl' ? 'Składnia YAML niezweryfikowana' : 'YAML syntax not verified');
     return `
       <div class="tab-pane active" data-tab="paste-validate">

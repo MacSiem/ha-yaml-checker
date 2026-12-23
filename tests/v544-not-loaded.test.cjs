@@ -162,8 +162,8 @@ for (const [state, words] of Object.entries(SAYS)) for (const language of ['en',
       assert.deepEqual(asked.map(message => ({ ...message })), [{ type: 'config_entries/get', domain: 'ha_yaml_checker' }]);
       if (variant === 'full') {
         const shown = text(root.querySelector('[data-yc-not-loaded], [data-yc-state]'));
-        // Every other check works then, so the full card claims nothing.
-        if (state === 'entities_off') assert.equal(shown, undefined); else assert.equal(shown?.replace(/^\W+ (?=\p{L})/u, ''), sentence);
+        // The card's own checks work then, so the full card claims nothing.
+        if (state === 'entities_off' || state === 'absent') assert.equal(shown, undefined); else assert.equal(shown?.replace(/^\W+ (?=\p{L})/u, ''), sentence);
       } else {
         assert.equal(text(root.querySelector('.hat-l-value')), value);
         assert.equal(root.querySelectorAll('[data-hat-action]').length, admin && state === 'entities_off' ? 1 : 0);
@@ -285,3 +285,26 @@ test('an answer for another user is not used', async t => {
   await flush();
   assert.equal(text(card.shadowRoot.querySelector('.hat-l-value')), 'Loading…');
 });
+
+for (const [language, needs] of [['en', 'This check needs the optional YAML Checker integration.'], ['pl', 'Do tego sprawdzenia potrzebna jest opcjonalna integracja YAML Checker.']]) for (const admin of [true, false]) for (const installed of [false, true]) {
+  test(`full card on its own, ${language}, ${admin ? 'administrator' : 'household member'}, component ${installed ? 'loaded' : 'absent'}: only the checks that need the integration say so`, async t => {
+    let answer;
+    const { card } = mount(t, {}, { language, admin, installed, ...own('none'), entry: () => new Promise(done => { answer = done; }) });
+    await flush();
+    const root = card.shadowRoot, count = () => text(root.querySelector('.card')).split(needs).length - 1;
+    card.setActiveTab('file-scanner');
+    await card._runFileScan();
+    answer([]); // also when the answer comes after the scan
+    await flush();
+    assert.equal(count(), 1);
+    assert.ok(text(root.querySelector('[data-needs-integration]')).endsWith(needs));
+    assert.equal(root.querySelector('[data-yc-state], [data-yc-not-loaded], [data-not-loaded]'), null);
+    card.setActiveTab('paste-validate');
+    assert.equal(count(), 0);
+    await card._runPasteValidation('a: 1\n');
+    assert.equal(count(), 1);
+    assert.match(text(root.querySelector('#paste-result [role="status"]')), language === 'pl' ? /Składnia YAML niezweryfikowana\. Do tego/ : /YAML syntax not verified\. This check/);
+    for (const tab of ['config-check', 'entity-validator', 'template-tester', 'common-issues']) { card.setActiveTab(tab); assert.equal(count(), 0, tab); }
+    assert.doesNotMatch(text(root.querySelector('.card')), /Ask an administrator to add|Poproś administratora o jej|nie jest skonfigurowana|not set up/);
+  });
+}

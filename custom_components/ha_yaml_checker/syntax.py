@@ -315,6 +315,7 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
     seen: dict[str, dict[str, Any]] = {}
     referenced: set[str] = set()
     chain: list[str] = []
+    chains: dict[str, list[str]] = {}
 
     def problem(origin: dict[str, Any], reason: str, target: str | None = None, into=None) -> None:
         item = {"file": origin["file"], "line": origin["line"], "column": origin["column"],
@@ -360,6 +361,8 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
             for key in ("line", "column", "reason"):
                 if key in parsed:
                     row[key] = parsed[key]
+            if row["status"] == "fail" and len(chain) > 1:
+                chains[rel] = chain[1:]
             return
         row["status"] = "pass"
         refs, bad = found.refs, found.bad
@@ -402,18 +405,27 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
         rows.append({"file": ".", "status": "skipped", "reason": "read_error"})
     finally:
         tree.close()
-    return _result(rows, problems, notes)
+    return _result(rows, problems, notes, chains)
 
 
-def _result(rows: list[dict[str, Any]], problems: list[dict[str, Any]], notes: list[dict[str, Any]]) -> dict[str, Any]:
+def _text(name: str) -> str:
+    return name.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def _result(rows: list[dict[str, Any]], problems: list[dict[str, Any]], notes: list[dict[str, Any]],
+            chains: dict[str, list[str]] | None = None) -> dict[str, Any]:
     rows.append({"file": SECRET_FILE, "status": "skipped", "reason": "secret_file"})
     # A name on disk that is not UTF-8 arrives with surrogates, which JSON cannot carry.
     for item in (*rows, *problems, *notes):
         for key in ("file", "target"):
             if key in item:
-                item[key] = item[key].encode("utf-8", "surrogateescape").decode("utf-8", "replace")
-    return {"schema": "ha-yaml-file-scan-v2", "scope": "include_graph", "files": rows,
-            "include_problems": problems, "include_notes": notes, "not_covered": not_covered(rows, problems)}
+                item[key] = _text(item[key])
+    result = {"schema": "ha-yaml-file-scan-v2", "scope": "include_graph", "files": rows,
+              "include_problems": problems, "include_notes": notes, "not_covered": not_covered(rows, problems)}
+    if chains:
+        # Files between configuration.yaml and a file with an error, see error_files.
+        result["error_chains"] = {_text(name): [_text(link) for link in links] for name, links in chains.items()}
+    return result
 
 
 # Reasons that mean "nothing to report": the secrets file (never read) and,
@@ -447,37 +459,33 @@ def not_covered(rows: list[dict[str, Any]], problems: list[dict[str, Any]]) -> d
     return {"include_references": len(problems), "files": unchecked + lost, "outside_include_graph": outside}
 
 
-def error_files(result: dict[str, Any] | None, known=(), blocked=()) -> tuple[set[str], set[str], set[str]]:
-    """What a scan says about files with a syntax error.
+def error_files(result: dict[str, Any] | None, known: dict[str, list[str]]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """(files with an error now, known ones this scan could not check).
 
-    known: files with an error so far; blocked: the files that could not be
-    followed when these were last seen. Returns (files with an error now,
-    known files this scan could not check, files it could not follow).
-
-    A known file that passes, is gone or is no longer part of the
-    configuration is not in either of the first two. One that cannot be read
-    stays, and so does one the scan did not reach because a file that could be
-    followed before (it may be the one with the !include) now cannot.
+    Both, like known, map a file to its chain: the files with the !include that
+    led to it, without configuration.yaml. A known file stays only while it, a
+    file of its chain or configuration.yaml has an error or cannot be read. In
+    every other case the scan did see that it is correct, gone or no longer
+    part of the configuration, whatever else is wrong elsewhere.
     """
-    rows = {row["file"]: row for row in (result or {}).get("files", [])
-            if isinstance(row, dict) and isinstance(row.get("file"), str)}
-    problems = (result or {}).get("include_problems")
-    # Also folders: whatever is below them was not seen.
-    lost = {item["target"] for item in (problems if isinstance(problems, list) else ())
-            if isinstance(item, dict) and isinstance(item.get("target"), str)
-            and item.get("reason") not in ("missing", "include_loop")}
-    failing = {name for name, row in rows.items() if row.get("status") == "fail"}
-    unread = {name for name, row in rows.items() if is_warning(row)} | lost
-    now_blocked = failing | unread
-    root_read = rows.get(ROOT_FILE, {}).get("status") in ("pass", "fail")
-    newly_blocked = bool(now_blocked - set(blocked)) or not root_read
+    result = result or {}
+    rows = {row["file"]: row for row in result.get("files", []) if isinstance(row, dict) and isinstance(row.get("file"), str)}
+    problems, chains = result.get("include_problems"), result.get("error_chains")
+    failing = {name: list((chains or {}).get(name, [])) for name, row in rows.items() if row.get("status") == "fail"}
+    # Targets are files, or folders of which nothing was seen.
+    unread = {name for name, row in rows.items() if is_warning(row)} | {
+        item["target"] for item in (problems if isinstance(problems, list) else ())
+        if isinstance(item, dict) and isinstance(item.get("target"), str)
+        and item.get("reason") not in ("missing", "include_loop")}
+    # "." is a scan that broke off.
+    nothing_seen = rows.get(ROOT_FILE, {}).get("status") != "pass" or "." in rows
 
-    def unchecked(name: str) -> bool:
-        row = rows.get(name)
-        if row is not None and row.get("status") == "pass":
+    def not_read(name: str) -> bool:
+        return name in unread or any(name.startswith(f"{folder}/") for folder in unread)
+
+    def unchecked(name: str, chain: list[str]) -> bool:
+        if rows.get(name, {}).get("status") == "pass":
             return False
-        if name in unread or any(name.startswith(f"{folder}/") for folder in lost):
-            return True
-        return newly_blocked
+        return nothing_seen or not_read(name) or any(link in failing or not_read(link) for link in chain)
 
-    return failing, {name for name in known if name not in failing and unchecked(name)}, now_blocked
+    return failing, {name: chain for name, chain in known.items() if name not in failing and unchecked(name, chain)}

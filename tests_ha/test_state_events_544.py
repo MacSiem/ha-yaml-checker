@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import logging
+import random
 
 import pytest
 
@@ -83,6 +84,7 @@ async def _restart(hass, entry):
     for key in (nt.SHOWN, nt.SHARED, yaml_coordinator.REPAIR_FILES):
         hass.data.pop(key, None)
     persistent_notification._async_get_or_create_notifications(hass).clear()
+    ir.async_delete_issue(hass, DOMAIN, yaml_coordinator.ISSUE_ID)
     await _start(hass, entry)
 
 
@@ -332,6 +334,19 @@ async def test_reload_while_a_message_is_on_its_way_does_not_send_it_again(hass,
     assert waiting == {} if error is None else waiting[PHONE]["failures"] == 1
 
 
+async def test_restart_while_a_message_is_on_its_way_never_loses_it(hass, scanner):
+    phone = SlowPhone(hass)
+    entry = await _entry(hass, WITH_PHONE)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await _wait(phone.started)
+    phone.started.clear()
+    await _restart(hass, entry)
+    await _wait(phone.started)
+    phone.release.set()
+    await _settle(hass, lambda: len(phone.got) == 2)
+    assert entry.runtime_data.notifier._pending == {}
+
+
 async def test_new_error_while_a_message_is_on_its_way_is_sent_after_it(hass, scanner):
     phone = SlowPhone(hass)
     entry = await _entry(hass, WITH_PHONE)
@@ -430,6 +445,7 @@ async def test_a_file_that_cannot_be_checked_is_not_corrected(hass, scanner, how
     scanner.result = _unchecked(how)
     await _restart(hass, entry)
     assert (_shown(hass) is None) is closed and len(phone) == 1
+    assert _issue(hass), "the repair comes back together with the notification"
     scanner.result = _result()
     await _scan(hass, entry)
     assert _shown(hass) is None and _issue(hass) is None
@@ -602,3 +618,126 @@ async def test_diagnostics_of_an_entry_that_never_loaded(hass):
     data = await async_get_config_entry_diagnostics(hass, entry)
     assert data["last_scan"]["checked"] is False and data["notifications"]["files_announced"] == 0
     assert data["frontend"] == {"card_registration": None, "panel_registered": False}
+
+
+class Config:
+    """A real configuration folder: configuration.yaml → p.yaml → a.yaml, b.yaml, w.yaml and the folder d → d/c.yaml.
+
+    Each file is ok, broken, gone (with its include), missing (include kept) or not readable.
+    """
+
+    CHAIN = {"p.yaml": [], "a.yaml": ["p.yaml"], "b.yaml": [], "w.yaml": [], "d/c.yaml": ["d"]}
+    STATES = ("ok", "broken", "gone", "missing", "link", "big", "bytes")
+    UNREADABLE = ("link", "big", "bytes")
+
+    def __init__(self, root):
+        self.root = root
+        self.state = {"configuration.yaml": "ok", "d": "ok", **dict.fromkeys(self.CHAIN, "ok")}
+
+    def write(self):
+        for path in sorted(self.root.rglob("*"), reverse=True):
+            if path.name != ".storage" and ".storage" not in path.parts:
+                path.unlink() if path.is_symlink() or not path.is_dir() else path.rmdir()
+        folder = self.root / ("real" if self.state["d"] == "link" else "d")
+        folder.mkdir()
+        if self.state["d"] == "link":
+            (self.root / "d").symlink_to("real")
+        (self.root / "target.txt").write_text("x: 1")
+        text = {"configuration.yaml": "d: !include_dir_named d\n" + "".join(
+            f"{name[0]}: !include {name}\n" for name in ("p.yaml", "b.yaml", "w.yaml") if self.state[name] != "gone"),
+            "p.yaml": "" if self.state["a.yaml"] == "gone" else "a: !include a.yaml\n"}
+        for name in ("configuration.yaml", *self.CHAIN):
+            path = folder / "c.yaml" if name == "d/c.yaml" else self.root / name
+            state, content = self.state[name], text.get(name, "x: 1\n")
+            if state in ("ok", "broken"):
+                path.write_text(content + ("z: [1\n" if state == "broken" else ""))
+            elif state == "link":
+                path.symlink_to(self.root / "target.txt")
+            elif state == "big":
+                path.write_text("#" * 2_000_100)
+            elif state == "bytes":
+                path.write_bytes(b"a: \xff")
+
+    def errors(self):
+        """(files with an error Home Assistant would read, files about which nothing can be known)."""
+        if self.state["configuration.yaml"] == "broken":
+            return {"configuration.yaml"}, set(self.CHAIN)
+        if self.state["configuration.yaml"] in self.UNREADABLE:
+            return set(), {"configuration.yaml", *self.CHAIN}
+        failing, unknown = set(), set()
+        for name, chain in self.CHAIN.items():
+            links = [self.state[link] for link in chain]
+            if any(link == "broken" or link in self.UNREADABLE for link in links) or (
+                    self.state[name] in self.UNREADABLE and all(link == "ok" for link in links)):
+                unknown.add(name)
+            elif all(link == "ok" for link in links) and self.state[name] == "broken":
+                failing.add(name)
+        return failing, unknown
+
+
+@pytest.mark.parametrize("seed", range(12))
+async def test_random_changes_end_in_what_is_really_wrong(hass, tmp_path, seed):
+    """Every new error is announced once; the notification and the repair follow the real errors."""
+    rng, config = random.Random(seed), Config(tmp_path)
+    hass.config.config_dir = str(tmp_path)
+    phone = async_mock_service(hass, "notify", PHONE)
+    config.write()
+    entry = await _setup(hass, WITH_PHONE)
+    known, closed, messages, log = set(), set(), 0, []
+
+    async def step(restart=False):
+        nonlocal known, closed, messages
+        config.write()
+        await (_restart if restart else _scan)(hass, entry)
+        failing, unknown = config.errors()
+        messages += bool(failing - known)
+        known = failing | (known & unknown)
+        closed &= known
+        log.append((dict(config.state), restart))
+        assert len(phone) == messages, log
+        assert (_shown(hass) is not None) is bool(known - closed), log
+        assert (_issue(hass) is not None) is bool(known), log
+
+    for _ in range(30):
+        for _ in range(rng.randint(1, 3)):
+            name = rng.choice(list(config.state))
+            allowed = {"configuration.yaml": ("ok", "ok", "broken", "link", "bytes"), "d": ("ok", "link")}.get(name, Config.STATES)
+            config.state[name] = rng.choice(allowed)
+        if known - closed and rng.random() < 0.2:
+            _close(hass)
+            await hass.async_block_till_done()
+            closed = set(known)
+        await step(restart=rng.random() < 0.2)
+    # Nothing in the way any more, but the errors and one lasting warning elsewhere.
+    for name, state in config.state.items():
+        if name in ("configuration.yaml", "d") or state in Config.UNREADABLE:
+            config.state[name] = "ok"
+    if config.state["p.yaml"] == "broken":
+        config.state["p.yaml"] = "ok"
+    config.state["w.yaml"] = "ok"
+    await step()
+    config.state["w.yaml"] = "big"
+    await step()
+    assert set(entry.runtime_data.notifier.notified) == known == config.errors()[0]
+
+
+@pytest.mark.parametrize("closed", [True, False])
+@pytest.mark.parametrize("warning", ["link", "big"])
+async def test_a_deleted_file_is_over_despite_a_new_warning(hass, tmp_path, warning, closed):
+    config = Config(tmp_path)
+    hass.config.config_dir = str(tmp_path)
+    phone = async_mock_service(hass, "notify", PHONE)
+    config.state["b.yaml"] = "broken"
+    config.write()
+    entry = await _setup(hass, WITH_PHONE)
+    if closed:
+        _close(hass)
+        await hass.async_block_till_done()
+    config.state.update({"b.yaml": "gone", "w.yaml": warning})
+    config.write()
+    await _scan(hass, entry)
+    assert _shown(hass) is None and _issue(hass) is None
+    config.state["b.yaml"] = "broken"
+    config.write()
+    await _scan(hass, entry)
+    assert _shown(hass) and _issue(hass) and len(phone) == 2

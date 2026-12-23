@@ -16,7 +16,7 @@ from homeassistant.helpers.storage import Store
 import homeassistant.helpers.config_validation as cv
 
 from . import frontend, services, websocket_api
-from .coordinator import LAST_SCAN_STORE_KEY, LAST_SCAN_STORE_VERSION, ScanCoordinator, async_withdraw_repairs
+from .coordinator import LAST_SCAN_STORE_KEY, LAST_SCAN_STORE_VERSION, REPAIR_FILES, ScanCoordinator, async_withdraw_repairs
 from .notifications import STORE_KEY, STORE_VERSION, ErrorNotifier, async_withdraw
 from .const import CONF_DAILY_SCAN, CONF_SHOW_PANEL, DAILY_SCAN_TIME, DEFAULT_DAILY_SCAN, DEFAULT_SHOW_PANEL, DOMAIN
 
@@ -83,6 +83,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) 
                                           runtime.notifier.async_evaluate)
     try:
         await runtime.notifier.async_load()
+        hass.data.setdefault(REPAIR_FILES, runtime.notifier.files)
         await runtime.coordinator.async_restore()
         runtime.frontend_receipt = await frontend.async_register(hass, show_panel)
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

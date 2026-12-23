@@ -468,7 +468,9 @@ Everyone who uses Home Assistant sees its notifications, so the notification
 (also the copy sent to notify services) contains only the number of files, never
 file names, line numbers or file contents. The integration stores the
 names of the files already announced, whether you closed the notification and
-which notify services still wait for a message, so that a restart repeats nothing.
+which notify services still wait for a message. A message already sent is not sent
+again after a restart; if Home Assistant restarts while a message is on its way,
+your phone may get it twice.
 
 ### Repairs
 
