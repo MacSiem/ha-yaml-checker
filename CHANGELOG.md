@@ -1,4 +1,4 @@
-## 5.4.4 (2026-12-23)
+## 5.4.4 (2026-12-24)
 
 - Privacy: the notification about syntax errors no longer shows file names or line numbers, because household members can read it too. It says how many files have an error; administrators see which ones in YAML Checker → **Files**. The same applies to the message sent to your phone.
 - Privacy: the Repairs entry about an `!include` that cannot be followed no longer shows the file and line.
@@ -38,6 +38,7 @@
 - With the file count and warnings sensors both disabled, the card no longer says that included files were not checked.
 - Fixed: one file with impossible content (for example `"\UFFFFFFFF"`) stopped the whole scan and left the previous result on screen, and one folder without read permission stopped the rest of its include folder from being checked.
 - Fixed: when a file that could not be read may include further files, the card no longer says that every file was checked or that Home Assistant does not load the other YAML files; it says the list is incomplete.
+- Fixed: on phones, small cards show the whole state instead of a cut-off one (the text wraps, and Polish says **Brak integracji**), and a held space bar or Enter on a small card no longer closes the window it opens.
 - Fixed: with a 5.3 integration, which checks top-level files only, the card says **Partial check**, not **No errors**.
 - Narrow Compact card (140 px and up): shows the short name **YAML**, so it is clear what the result is about.
 - A damaged or changed file with the last scan is no longer replaced without a line in the log.

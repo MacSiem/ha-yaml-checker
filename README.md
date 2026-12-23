@@ -50,8 +50,8 @@ tabs, layout and optional support link; they do not change your HA configuration
    parse every file Home Assistant loads from `configuration.yaml` through
    `!include` and packages, on the HA server. Each file gets `pass`, `fail`,
    or `skipped` with an error location but no content. `secrets.yaml` is
-   never read. This is syntax, not a replacement for HA's aggregate Config
-   Check; see [What the file scan covers](#what-the-file-scan-covers).
+   never read. This checks that the YAML loads; it does not replace HA's
+   aggregate Config Check; see [What the file scan covers](#what-the-file-scan-covers).
 4. **Paste tab.** Client-side heuristic advice is shown separately
    from YAML syntax. Administrators can use the integration settings to allow other signed-in
    users to check pasted YAML. By default, only administrators can use the HA parser; the parser returns only status and an
@@ -520,7 +520,7 @@ own HA instance.
 **Why does the Files tab say the status of every file is unknown?**
 The standalone Dashboard card has no file access, so it cannot check them.
 The integration parses the files `configuration.yaml` includes inside HA and
-reports only syntax status. It never reads `secrets.yaml`; see
+reports only whether each file has a syntax or load error. It never reads `secrets.yaml`; see
 [What the file scan covers](#what-the-file-scan-covers). Use the Config tab for
 HA's aggregate configuration validation.
 
@@ -536,7 +536,7 @@ over its existing connection, including `config/core/check_config`, native
 registry and system log WebSocket commands, and `template`. The integration's pasted YAML
 parser runs in memory and returns no source text. Administrators control
 whether other users can parse pasted YAML. Scanning configuration files
-requires administrator access. The file scan returns syntax status, file paths relative to the
+requires administrator access. The file scan returns the status of each file, file paths relative to the
 configuration folder and line numbers, to administrators only, never file contents. There's
 no analytics, and no
 CDN-hosted fonts or scripts — the Bento CSS design system and the XSS-escape
@@ -562,6 +562,6 @@ MIT, see [LICENSE](LICENSE).
 
 The card can validate pasted YAML and, with the integration, request allowed server-side configuration checks. YAML may contain credentials and private entity identifiers. Do not paste secrets into public issues; share a small synthetic example. A syntax result does not prove that every dependency or referenced entity is valid.
 
-The integration stores two small files under `.storage`: the counts and time of the last scan, and what was already announced (file names, whether you closed the notification, and the notify services still waiting for a message). A damaged or changed copy of the last scan is replaced by the next scan, with a warning in the log. Notifications contain only the number of files with a syntax error; they go to Home Assistant notifications and only to the notify services an administrator chose. Removing the integration deletes both files.
+The integration stores two small files under `.storage`: the counts and time of the last scan, and what was already announced (file names, whether you closed the notification, and the notify services still waiting for a message). A damaged or changed copy of the last scan is replaced by the next scan, with a warning in the log. Notifications contain only the number of files with a YAML error (syntax, or something else Home Assistant would refuse to load); they go to Home Assistant notifications and only to the notify services an administrator chose. Removing the integration deletes both files.
 
 See [SECURITY.md](SECURITY.md) for safe vulnerability reporting and [NOTICE](NOTICE) for licensing notices.

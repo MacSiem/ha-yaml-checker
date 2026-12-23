@@ -15,8 +15,8 @@
  "shots": [
   {
    "file": "01-files-light.png",
-   "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=file-scanner&width=560",
-   "width": 560,
+   "url": "/docs/screenshots/marketing/harness.html?theme=light&tab=file-scanner&width=600",
+   "width": 600,
    "selector": "ha-yaml-checker",
    "wait": 2000,
    "actions": [
