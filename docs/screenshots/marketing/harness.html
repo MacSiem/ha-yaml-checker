@@ -139,6 +139,7 @@
     states, entities: {}, devices: {}, areas: {}, services: {}, connection,
     callWS: async (msg) => {
       switch (msg.type) {
+        case 'config_entries/get': return [{ entry_id: 'yc', domain: 'ha_yaml_checker', title: 'YAML Checker', state: 'loaded', disabled_by: null }];
         case 'automation/config': return { config: automations[msg.entity_id] };
         case 'config/entity_registry/list': return new Array(96).fill(0);
         case 'config/device_registry/list': return new Array(41).fill(0);
@@ -153,6 +154,7 @@
     },
     callApi: async (method, path) => {
       if (path === 'config') return { version: '2026.12.1', config_dir: '/config', components: new Array(143).fill('x'), unit_system: { length_unit: 'km' } };
+      if (path === 'config/core/check_config' && params.get('check') === 'valid') return { result: 'valid', errors: null, warnings: null };
       if (path === 'config/core/check_config') return { result: 'invalid',
         errors: "Invalid config for 'template' at sensors/energy.yaml, line 18: 'unit_of_measurment' is an invalid option for 'template', check: sensor->0->unit_of_measurment\nInvalid config for 'automation' at automations.yaml, line 142: required key 'triggers' not provided",
         warnings: "Platform error 'sensor' from integration 'openweathermap' - Integration 'openweathermap' not found." };

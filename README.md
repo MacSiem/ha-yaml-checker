@@ -101,11 +101,8 @@ another export.
 |---|---|
 | ![Config Check, light theme](docs/screenshots/card-main-light.jpg) | ![Config Check, dark theme](docs/screenshots/card-main-dark.jpg) |
 
-*Default view with a synthetic successful Config Check result and timestamp.
-The card identifies HA's built-in validator. Dark mode follows your Home
-Assistant theme.*
-
-These are native Home Assistant screenshots of version 5.1.0 on a synthetic staging configuration. The valid result comes from HA’s configuration check. No household data appears in the images.
+*Captured from the 5.4.4 card with example data: a valid result of Home Assistant's
+own configuration check. Dark mode follows your Home Assistant theme.*
 
 ## Installation
 

@@ -26,7 +26,8 @@
 | Naprawa w trakcie wysyłki | ✘ powiadomienie HA czeka na telefony | znika od razu | SE `silent_phones_hold_up_neither` |
 | Plik z błędem, plik z prowadzącym do niego `!include` albo configuration.yaml nieczytelny lub błędny | ✘ liczy się jako naprawiony | powiadomienie i wpis zostają, zamknięte nie wraca, telefon milczy; kończy się, gdy ta droga znów jest czytelna | SE `cannot_be_checked_is_not_corrected`, `behind_a_broken_configuration`, `random_changes`, SY `behind_a_file_that_broke` |
 | Plik z błędem usunięty razem z `!include`, gdzie indziej dochodzi trwałe ostrzeżenie | ✘ | powiadomienie i wpis znikają; nowy błąd po powrocie pliku jest zgłoszony | SE `deleted_file_is_over_despite_a_new_warning`, `random_changes` |
-| Restart HA, gdy pliku z błędem nie da się sprawdzić | ✘ | powiadomienie i wpis wracają razem, z tej samej listy | SE `cannot_be_checked_is_not_corrected`, `random_changes` |
+| Restart HA, gdy pliku z błędem nie da się sprawdzić, powiadomienia włączone | ✘ | powiadomienie i wpis wracają razem, z tej samej listy | SE `cannot_be_checked_is_not_corrected`, `random_changes` |
+| jw., powiadomienia wyłączone | ✘ | bez powiadomień nie ma zapamiętanej listy: wpis w Problemach wraca dopiero wtedy, gdy skan odczyta plik i błąd nadal w nim jest | wynika z pustej pamięci kanału, NR `option_off` |
 | Restart HA w trakcie wysyłki | ✘ wiadomość przepada | wysyłana po restarcie; telefon może dostać ją drugi raz | SE `restart_while_a_message_is_on_its_way` |
 | Plik naprawiony, w konfiguracji zostaje inne ostrzeżenie | ✘ wpis „Błąd składni YAML” zostaje na stałe | znika, gdy pliki z błędem są poprawne albo wypadły z konfiguracji | SE `lasting_warning_does_not_keep_the_repair` |
 | Wyłączenie integracji | ✘ powiadomienie i wpisy zostają | znikają; ponowne włączenie pokazuje bez telefonu | SE `disabling_takes_everything_down` |
