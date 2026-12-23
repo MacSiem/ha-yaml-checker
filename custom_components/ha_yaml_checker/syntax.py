@@ -28,6 +28,13 @@ ROOT_FILE = "configuration.yaml"
 SECRET_FILE = "secrets.yaml"
 # Home Assistant include tags (homeassistant/util/yaml/loader.py).
 INCLUDE_TAG = re.compile(r"!include(?:_dir_(?:list|named|merge_list|merge_named))?")
+# Home Assistant parses with libyaml when PyYAML has it, and parses a file that
+# one rejects again with the Python parser (which also words the error).
+C_LOADER = getattr(yaml, "CSafeLoader", None)
+# What the Python scanner raises besides YAMLError for impossible input.
+PARSER_ERRORS = (yaml.YAMLError, ValueError, OverflowError, RecursionError)
+# libyaml composes nodes recursively in C; deeper files are not composed.
+MAX_C_COMPOSE_DEPTH = 100
 
 
 def check_syntax(source: str, *, max_bytes: int = MAX_BYTES, max_events: int = MAX_EVENTS,
@@ -49,28 +56,77 @@ def check_syntax(source: str, *, max_bytes: int = MAX_BYTES, max_events: int = M
         return {"schema": "ha-yaml-syntax-v1", "status": "invalid", "reason": "invalid_encoding"}
     if encoded_length > max_bytes:
         return {"schema": "ha-yaml-syntax-v1", "status": "unsupported", "reason": "too_large"}
-    includes = 0
-    try:
-        for count, event in enumerate(yaml.parse(source), start=1):
-            if count > max_events:
-                return {"schema": "ha-yaml-syntax-v1", "status": "unsupported", "reason": "too_complex"}
-            tag = getattr(event, "tag", None)
-            if count_includes and isinstance(tag, str) and INCLUDE_TAG.fullmatch(tag):
-                includes += 1
-            if on_event is not None:
-                on_event(event)
-    except yaml.YAMLError as error:
-        mark = getattr(error, "problem_mark", None)
-        return {
-            "schema": "ha-yaml-syntax-v1",
-            "status": "invalid",
-            "line": mark.line + 1 if mark is not None else None,
-            "column": mark.column + 1 if mark is not None else None,
-        }
-    if count_includes:
-        return {"schema": "ha-yaml-syntax-v1", "status": "valid", "includes": includes}
-    return {"schema": "ha-yaml-syntax-v1", "status": "valid"}
+    loaders = [yaml.SafeLoader] if C_LOADER is None else [C_LOADER, yaml.SafeLoader]
+    mark = None
+    for loader in loaders:
+        if on_event is not None:
+            getattr(on_event, "reset", lambda: None)()
+        try:
+            includes = _parse(source, loader, max_events, on_event)
+        except PARSER_ERRORS as error:
+            # The Python parser's place wins; libyaml's is kept for when it has none.
+            mark = getattr(error, "problem_mark", None) or getattr(error, "context_mark", None) or mark
+            continue
+        if includes is None:
+            return {"schema": "ha-yaml-syntax-v1", "status": "unsupported", "reason": "too_complex"}
+        if count_includes:
+            return {"schema": "ha-yaml-syntax-v1", "status": "valid", "includes": includes}
+        return {"schema": "ha-yaml-syntax-v1", "status": "valid"}
+    return {
+        "schema": "ha-yaml-syntax-v1",
+        "status": "invalid",
+        "line": mark.line + 1 if mark is not None else None,
+        "column": mark.column + 1 if mark is not None else None,
+    }
 
+
+def _parse(source: str, loader, max_events: int, on_event) -> int | None:
+    """One pass over the parser events: the number of includes, None when too complex.
+
+    The events alone accept what Home Assistant cannot load afterwards: a second
+    document, an anchor used twice or never defined, and a list or mapping as a
+    mapping key (an unquoted {{ template }}). These raise like parser errors.
+    """
+    includes = documents = 0
+    anchors: dict[str, bool] = {}  # anchor name -> it names a list or mapping
+    # One entry per open collection: None for a list, else "a key comes next".
+    stack: list[bool | None] = []
+    bad_key = None
+    for count, event in enumerate(yaml.parse(source, loader), start=1):
+        if count > max_events:
+            return None
+        tag = getattr(event, "tag", None)
+        if isinstance(tag, str) and INCLUDE_TAG.fullmatch(tag):
+            includes += 1
+        if isinstance(event, yaml.NodeEvent):
+            if isinstance(event, yaml.AliasEvent):
+                if event.anchor not in anchors:
+                    raise yaml.MarkedYAMLError(problem="undefined alias", problem_mark=event.start_mark)
+                collection = anchors[event.anchor]
+            else:
+                collection = isinstance(event, yaml.CollectionStartEvent)
+                if event.anchor is not None:
+                    if event.anchor in anchors:
+                        raise yaml.MarkedYAMLError(problem="duplicate anchor", problem_mark=event.start_mark)
+                    anchors[event.anchor] = collection
+            if stack and stack[-1] is not None:
+                if stack[-1] and collection and bad_key is None:
+                    bad_key = event.start_mark
+                stack[-1] = not stack[-1]
+            if isinstance(event, yaml.CollectionStartEvent):
+                stack.append(True if isinstance(event, yaml.MappingStartEvent) else None)
+        elif isinstance(event, yaml.CollectionEndEvent):
+            stack.pop()
+        elif isinstance(event, yaml.DocumentStartEvent):
+            documents += 1
+            if documents > 1:
+                raise yaml.MarkedYAMLError(problem="more than one document", problem_mark=event.start_mark)
+        if on_event is not None:
+            on_event(event)
+    if bad_key is not None:
+        # Home Assistant finds this only after the whole file has parsed.
+        raise yaml.MarkedYAMLError(problem="unhashable key", problem_mark=bad_key)
+    return includes
 
 
 class _ConfigTree:
@@ -197,20 +253,24 @@ class _ConfigTree:
                 if entry.name.startswith("."):
                     continue
                 path = f"{prefix}/{entry.name}" if prefix else entry.name
-                if entry.is_symlink():
-                    if fnmatch.fnmatch(entry.name, "*.yaml"):
-                        skipped.append((path, self.link_reason(path)))
-                elif entry.is_dir(follow_symlinks=False):
-                    if left <= 0:
-                        skipped.append((path, "too_deep"))
-                        continue
-                    child = os.open(entry.name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
-                    try:
-                        walk(child, path, left - 1)
-                    finally:
-                        os.close(child)
-                elif entry.is_file(follow_symlinks=False) and fnmatch.fnmatch(entry.name, "*.yaml"):
-                    files.append(path)
+                # One entry that cannot be read is skipped; the rest is still walked.
+                try:
+                    if entry.is_symlink():
+                        if fnmatch.fnmatch(entry.name, "*.yaml"):
+                            skipped.append((path, self.link_reason(path)))
+                    elif entry.is_dir(follow_symlinks=False):
+                        if left <= 0:
+                            skipped.append((path, "too_deep"))
+                            continue
+                        child = os.open(entry.name, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
+                        try:
+                            walk(child, path, left - 1)
+                        finally:
+                            os.close(child)
+                    elif entry.is_file(follow_symlinks=False) and fnmatch.fnmatch(entry.name, "*.yaml"):
+                        files.append(path)
+                except OSError:
+                    skipped.append((path, "unreadable_or_symlink"))
 
         try:
             walk(fd, rel, depth_left)
@@ -240,10 +300,19 @@ class _References:
     """Include references among the parser events of one file, plus malformed ones."""
 
     def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
         self.refs: list[dict[str, Any]] = []
         self.bad: list[dict[str, Any]] = []
+        self.depth = self.max_depth = 0
 
     def __call__(self, event) -> None:
+        if isinstance(event, yaml.CollectionStartEvent):
+            self.depth += 1
+            self.max_depth = max(self.max_depth, self.depth)
+        elif isinstance(event, yaml.CollectionEndEvent):
+            self.depth -= 1
         tag = getattr(event, "tag", None)
         if not (isinstance(tag, str) and INCLUDE_TAG.fullmatch(tag)):
             return
@@ -256,15 +325,28 @@ class _References:
             self.bad.append(where)
 
 
-def _lovelace_files(source: str) -> list[dict[str, Any]]:
+def _compose(source: str, depth: int):
+    """Node tree of an accepted file, or None when it cannot be built."""
+    try:
+        return yaml.compose(source, Loader=yaml.SafeLoader)
+    except RecursionError:
+        # Nested too deeply for the composer, which Home Assistant uses as well.
+        return None
+    except PARSER_ERRORS:
+        # Only libyaml reads this file (a tab, for example).
+        if C_LOADER is None or depth > MAX_C_COMPOSE_DEPTH:
+            return None
+    try:
+        return yaml.compose(source, Loader=C_LOADER)
+    except PARSER_ERRORS:
+        return None
+
+
+def _lovelace_files(source: str, depth: int = 0) -> list[dict[str, Any]]:
     """YAML-mode dashboards named in configuration.yaml (paths relative to the config folder)."""
     if "lovelace" not in source:
         return []  # composing the nodes is a second pass over the file
-    try:
-        root = yaml.compose(source, Loader=yaml.SafeLoader)
-    except (yaml.YAMLError, RecursionError):
-        # Nested too deeply for the composer, which Home Assistant uses as well.
-        return []
+    root = _compose(source, depth)
 
     def get(node, key):
         if isinstance(node, yaml.MappingNode):
@@ -311,13 +393,17 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
         tree = _ConfigTree(config_dir)
     except OSError:
         rows.append({"file": ROOT_FILE, "status": "skipped", "reason": "read_error"})
-        return _result(rows, problems, notes)
+        return _result(rows, problems, notes, unlisted=True)
     seen: dict[str, dict[str, Any]] = {}
     referenced: set[str] = set()
     chain: list[str] = []
     chains: dict[str, list[str]] = {}
+    # Something that was not read may include further files.
+    unlisted = False
 
     def problem(origin: dict[str, Any], reason: str, target: str | None = None, into=None) -> None:
+        nonlocal unlisted
+        unlisted = unlisted or reason in _HIDING_REASONS
         item = {"file": origin["file"], "line": origin["line"], "column": origin["column"],
                 "tag": origin["tag"], "reason": reason}
         if target is not None:
@@ -325,6 +411,7 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
         (problems if into is None else into).append(item)
 
     def visit(rel: str, depth: int, origin: dict[str, Any] | None) -> None:
+        nonlocal unlisted
         referenced.add(rel)
         if posixpath.basename(rel) == SECRET_FILE:
             return  # never opened; reported once below
@@ -348,15 +435,18 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
         rows.append(row)
         if reason is not None:
             row["reason"] = reason
+            unlisted = True
             return
         try:
             source = raw.decode("utf-8-sig")
         except UnicodeDecodeError:
             row["reason"] = "invalid_encoding"
+            unlisted = unlisted or _may_refer(rel, raw)
             return
         found = _References()
         parsed = check_syntax(source, max_bytes=MAX_FILE_BYTES, max_events=100000, on_event=found)
         if parsed["status"] != "valid":
+            unlisted = unlisted or _may_refer(rel, raw)
             row["status"] = "fail" if parsed["status"] == "invalid" else "skipped"
             for key in ("line", "column", "reason"):
                 if key in parsed:
@@ -367,7 +457,7 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
         row["status"] = "pass"
         refs, bad = found.refs, found.bad
         if rel == ROOT_FILE:
-            refs += _lovelace_files(source)
+            refs += _lovelace_files(source, found.max_depth)
         for item in bad:
             problem({"file": rel, **item}, "invalid_include")
         chain.append(rel)
@@ -403,9 +493,19 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
                 rows.append({"file": name, "status": "skipped", "reason": "outside_include_graph"})
     except OSError:
         rows.append({"file": ".", "status": "skipped", "reason": "read_error"})
+        unlisted = True
     finally:
         tree.close()
-    return _result(rows, problems, notes, chains)
+    return _result(rows, problems, notes, chains, unlisted)
+
+
+# Problems behind which there may be files nobody listed.
+_HIDING_REASONS = ("read_error", "unreadable_or_symlink", "outside_config", "too_deep", "scan_limit")
+
+
+def _may_refer(rel: str, raw: bytes) -> bool:
+    """True when a file that could not be parsed may name further files."""
+    return b"!include" in raw or (rel == ROOT_FILE and b"lovelace" in raw)
 
 
 def _text(name: str) -> str:
@@ -413,7 +513,7 @@ def _text(name: str) -> str:
 
 
 def _result(rows: list[dict[str, Any]], problems: list[dict[str, Any]], notes: list[dict[str, Any]],
-            chains: dict[str, list[str]] | None = None) -> dict[str, Any]:
+            chains: dict[str, list[str]] | None = None, unlisted: bool = False) -> dict[str, Any]:
     rows.append({"file": SECRET_FILE, "status": "skipped", "reason": "secret_file"})
     # A name on disk that is not UTF-8 arrives with surrogates, which JSON cannot carry.
     for item in (*rows, *problems, *notes):
@@ -422,6 +522,9 @@ def _result(rows: list[dict[str, Any]], problems: list[dict[str, Any]], notes: l
                 item[key] = _text(item[key])
     result = {"schema": "ha-yaml-file-scan-v2", "scope": "include_graph", "files": rows,
               "include_problems": problems, "include_notes": notes, "not_covered": not_covered(rows, problems)}
+    if unlisted:
+        # The list of files could not be established: there may be more.
+        result["list_incomplete"] = True
     if chains:
         # Files between configuration.yaml and a file with an error, see error_files.
         result["error_chains"] = {_text(name): [_text(link) for link in links] for name, links in chains.items()}

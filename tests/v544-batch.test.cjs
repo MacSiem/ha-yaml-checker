@@ -104,7 +104,7 @@ test('long IDs and paths may wrap after their separators', t => {
 test('stat labels, the dot of a missing entity and the card edge are styled', t => {
   const small = mount(t, { variant: 'tile', tap_target: 'more-info', tap_entity: 'light.gone' });
   assert.match(small.root.querySelector('style').textContent, /\[data-yc-missing\][^{}]*\.yc-part:first-child::before\{content:none\}/);
-  assert.match(small.root.querySelector('style').textContent, /@container \(max-width:180px\)\{\.hat-l\[data-variant=compact\] \.hat-l-name\{display:none\}/);
+  assert.doesNotMatch(small.root.querySelector('style').textContent, /data-variant=compact\] \.hat-l-name\{display:none\}/);
   const full = mount(t, {});
   const css = full.root.querySelector('style').textContent;
   assert.match(css, /@container \(max-width: 560px\) \{[^@]*\.stat-label \{ letter-spacing: 0 !important; \}/);

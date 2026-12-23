@@ -216,7 +216,7 @@ test('state colours: red only for syntax errors, amber for unchecked files, neut
     [{ notCovered: 2 }, 'idle', 'Partial check', ['6 of 8 files', 'checked 11:55'], 'mdi:file-code-outline', '?'],
     [{ notCovered: 2, warnings: '1', problem: 'unknown' }, 'warn', 'Partial check', ['1 warning', '6 of 8 files', 'checked 11:55'], 'mdi:file-question-outline', '1'],
     // Unknown coverage (5.3 integration: top-level files only) is never green.
-    [{ notCovered: null }, 'idle', 'No errors', ['6 top-level files', 'checked 11:55'], 'mdi:file-code-outline', '0'],
+    [{ notCovered: null }, 'idle', 'Partial check', ['6 top-level files', 'checked 11:55'], 'mdi:file-code-outline', '?'],
     [{ notCovered: 0, files: '59' }, 'ok', 'No errors', ['59 files', 'checked 11:55'], 'mdi:file-check-outline', '0'],
     // Root YAML files HA never loads are not part of the configuration: the
     // whole include graph checked is still green, and they are not in the total.
@@ -248,12 +248,12 @@ test('state colours: red only for syntax errors, amber for unchecked files, neut
   await flush();
   assert.equal(small(legacy).dataset.state, 'warn');
   assert.deepEqual(parts(small(legacy).querySelector('.hat-l-secondary')), ['1 warning', '5 top-level files', 'checked 11:55']);
-  // 5.3 without warnings: "No errors" over top-level files only is neutral, not green.
+  // 5.3 without warnings: top-level files only is a partial check, never "No errors".
   const oldClean = contract({ omit: ['warnings', 'files'], legacy: { warnings: 0, files_scanned: 4 } });
   const legacyClean = mount(smallHass(oldClean).hass, { variant: 'tile' });
   await flush();
   assert.equal(small(legacyClean).dataset.state, 'idle');
-  assert.equal(text(small(legacyClean).querySelector('.hat-l-value')), 'No errors');
+  assert.equal(text(small(legacyClean).querySelector('.hat-l-value')), 'Partial check');
   assert.deepEqual(parts(small(legacyClean).querySelector('.hat-l-secondary')), ['4 top-level files', 'checked 11:55']);
   assert.match(label(small(legacyClean)), /4 top-level files checked, included files not checked/);
   const missing = mount(smallHass({ entities: {}, states: {} }).hass, { variant: 'button' });
@@ -274,8 +274,8 @@ test('Polish summary wording, plural forms and spoken breakdown', async t => {
     [{ notCovered: 5, files: '54' }, 'Niepełny skan', ['54 z 59 plików', 'sprawdzono 11:55'], 'YAML Checker: w sprawdzonych plikach nie ma błędów składni YAML, skan jest niepełny, sprawdzono 54 z 59 plików, sprawdzono 11:55'],
     [{ notCovered: 0, outside: 5, files: '54' }, 'Bez błędów', ['54 pliki', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 54 pliki, sprawdzono 11:55'],
     [{ notCovered: 1, files: '0' }, 'Nie sprawdzono', ['0 z 1 pliku', 'sprawdzono 11:55'], null],
-    [{ notCovered: null, files: '4' }, 'Bez błędów', ['4 pliki główne', 'sprawdzono 11:55'], 'YAML Checker: bez błędów składni YAML, sprawdzono 4 pliki główne, bez plików dołączanych, sprawdzono 11:55'],
-    [{ notCovered: null, files: '5' }, 'Bez błędów', ['5 plików głównych', 'sprawdzono 11:55'], null],
+    [{ notCovered: null, files: '4' }, 'Niepełny skan', ['4 pliki główne', 'sprawdzono 11:55'], 'YAML Checker: w sprawdzonych plikach nie ma błędów składni YAML, skan jest niepełny, sprawdzono 4 pliki główne, bez plików dołączanych, sprawdzono 11:55'],
+    [{ notCovered: null, files: '5' }, 'Niepełny skan', ['5 plików głównych', 'sprawdzono 11:55'], null],
   ];
   for (const [values, value, secondary, spoken] of cases) {
     const { entities, states } = contract(values);

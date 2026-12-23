@@ -73,6 +73,9 @@ class FilesScanned(YAMLCheckerEntity, SensorEntity):
         # files_not_covered: files of the include graph that were not checked;
         # outside_include_graph: root YAML files HA never loads (information);
         # includes_not_checked: include references that could not be followed.
-        return {"files_not_covered": self.coordinator.files_not_covered,
+        # list_incomplete (only when true): a file or folder that was not read
+        # may name further files, so the counts are not the whole configuration.
+        unlisted = {"list_incomplete": True} if self.coordinator.list_incomplete else {}
+        return {**unlisted, "files_not_covered": self.coordinator.files_not_covered,
                 "outside_include_graph": self.coordinator.outside_include_graph,
                 "includes_not_checked": self.coordinator.include_references}

@@ -100,7 +100,10 @@ def summarize(result: dict[str, Any] | None, max_issues: int = DEFAULT_MAX_ISSUE
                        "severity": "warning", "reason": reason,
                        "message": _REASON_MESSAGES.get(reason, "Include was not followed")})
     cover = coverage(result)
+    # Only when true: a file that was not read may name files nobody listed.
+    unlisted = {"list_incomplete": True} if (result or {}).get("list_incomplete") else {}
     return {
+        **unlisted,
         "scope": (result or {}).get("scope") or "top_level_syntax_only",
         "files_scanned": sum(1 for row in rows if row.get("status") in ("pass", "fail")),
         "errors": sum(1 for row in rows if row.get("status") == "fail"),
@@ -162,6 +165,7 @@ def _clean_last_scan(data: Any) -> dict[str, Any] | None:
     clean = {"last_checked": checked, "problem": data.get("problem") if data.get("problem") in (True, False) else None}
     for field in _LAST_SCAN_FIELDS:
         clean[field] = _count(data.get(field))
+    clean["list_incomplete"] = data.get("list_incomplete") is True
     return clean
 
 
@@ -181,6 +185,7 @@ class ScanCoordinator:
         self.include_references: int | None = None
         self.files_not_covered: int | None = None
         self.outside_include_graph: int | None = None
+        self.list_incomplete = False
         self._lock, self._save_lock = asyncio.Lock(), asyncio.Lock()
         # The stored summary as last read or written by this run.
         self._stored: Any = None
@@ -201,6 +206,7 @@ class ScanCoordinator:
             self.include_references = include_references(result)
             cover = coverage(result)
             self.files_not_covered, self.outside_include_graph = cover["files_not_covered"], cover["outside_include_graph"]
+            self.list_incomplete = result.get("list_incomplete") is True
             async_update_repairs(self.hass, result)
             async_dispatcher_send(self.hass, SIGNAL_UPDATE)
             self.hass.bus.async_fire(EVENT_SCAN_COMPLETED, {
@@ -235,12 +241,15 @@ class ScanCoordinator:
         self.errors, self.warnings, self.files_scanned = data["errors"], data["warnings"], data["files_scanned"]
         self.include_references = data["include_references"]
         self.files_not_covered, self.outside_include_graph = data["files_not_covered"], data["outside_include_graph"]
+        self.list_incomplete = data["list_incomplete"]
 
     async def _async_save_last_scan(self) -> None:
         if self._store is None:
             return
         data = {"version": LAST_SCAN_STORE_VERSION, "last_checked": self.last_checked.isoformat(), "problem": self.problem}
         data.update({field: getattr(self, field) for field in _LAST_SCAN_FIELDS})
+        if self.list_incomplete:
+            data["list_incomplete"] = True
         async with self._save_lock:
             await self._warn_about_a_replaced_file()
             try:

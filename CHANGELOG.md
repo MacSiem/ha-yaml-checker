@@ -25,6 +25,11 @@
 - Fixed: while Home Assistant was starting, the card could say **Not checked yet** instead of **Home Assistant is starting**.
 - Fixed: one multi-line configuration error from Home Assistant was counted and listed as several errors.
 - The message sent to your phone is plain text, without Markdown marks and link addresses.
+- Fixed: the file scan now judges YAML as Home Assistant's own loader does. A tab where Home Assistant accepts one (`a:<tab>1`) is no longer a syntax error; an undefined or repeated anchor, a second document and an unquoted `{{ template }}` now are. Scans are also much faster. What only Home Assistant's later steps refuse (a missing secret or environment variable, an unknown tag) is still not reported here.
+- Fixed: one file with impossible content (for example `"\UFFFFFFFF"`) stopped the whole scan and left the previous result on screen, and one folder without read permission stopped the rest of its include folder from being checked.
+- Fixed: when a file that could not be read may include further files, the card no longer says that every file was checked or that Home Assistant does not load the other YAML files; it says the list is incomplete.
+- Fixed: with a 5.3 integration, which checks top-level files only, the card says **Partial check**, not **No errors**.
+- Narrow Compact card (140 px and up): shows the short name **YAML**, so it is clear what the result is about.
 - A damaged or changed file with the last scan is no longer replaced without a line in the log.
 - Fixed: Home Assistant logged three "Ignored unload request" warnings when YAML Checker failed to start.
 - Narrow screens: long entity names and paths wrap after `.`, `_` and `/`, labels keep whole words, and nothing hangs or touches the edge. Plainer texts, shorter Repairs titles, and the time of a check uses the same time zone as the last scan line.
