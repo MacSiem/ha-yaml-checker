@@ -5,9 +5,13 @@ from pathlib import Path
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ha_yaml_checker.const import DOMAIN
+
+try:
+    from pytest_homeassistant.common import MockConfigEntry
+except ImportError:
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 
 async def test_the_first_scan_waits_for_the_start(hass: HomeAssistant) -> None:
