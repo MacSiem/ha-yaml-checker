@@ -14,6 +14,8 @@
 - Errors from Home Assistant are shown as a sentence in your language instead of raw text. The Template tab still shows Home Assistant's own message about a mistake in the template, labelled as such.
 - Long result lists show the first 500 rows and how many more there are, so thousands of findings no longer freeze the browser. Checking long pasted YAML is faster.
 - Fixed: if YAML Checker failed to start, it could leave its sidebar entry, card or entities behind. It now cleans up, so **Reload** can start it again.
+- Saved data is safer: a notification memory or last scan put back from a backup while Home Assistant runs is read when YAML Checker reloads instead of being taken for missing, one changed on disk is not replaced without a line in the log, and a save counts only after it has been read back (Home Assistant itself only logs a full disk).
+- Cards you remove from a dashboard, or leave by opening another view, no longer stay in the browser's memory.
 - Small card sizes: warning and error cards now have a tinted background, like other HA Tools cards.
 - Compact card: it has the same height for every user, and a line that is cut off shows in full when you hover over it.
 - Light theme: labels such as "Warning", "Error" and "Info" and the error counts are darker, so they are easy to read. The active tab, notes and the small card sizes are easier to read in both themes.

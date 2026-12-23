@@ -1470,6 +1470,8 @@ function ycAskEntry(card) {
     record = { userId: hass.user.id, value: null, failures: 0, next: 0, wire: false, installed: null, cards: new Set() };
     ycEntryRecords.set(hass.connection, record);
   }
+  if (card._entryRecord !== record) ycForgetCard(card);
+  card._entryRecord = record;
   record.cards.add(card);
   if (record.wire) return;
   const installed = ycInstalled(hass);
@@ -1497,6 +1499,12 @@ function ycAskEntry(card) {
     setTimeout(() => tell('_askEntry'), delay + 50);
   }).finally(() => { clearTimeout(timer); record.wire = false; tell('_entryAnswered'); });
 }
+// Removed from the page: the shared answer must not keep the card in memory.
+// connectedCallback asks again, so a card that was only moved is back at once.
+function ycForgetCard(card) {
+  card._entryRecord?.cards.delete(card);
+  card._entryRecord = null;
+}
 // Home Assistant answered "not loaded": what the entry said before may be outdated.
 function ycCheckEntry(card) {
   const record = ycEntryRecord(card._hass);
@@ -1508,7 +1516,7 @@ const YC_STATE_TEXTS = {
   not_loaded: {
     en: ['YAML Checker is not loaded. In Settings → Devices & services, find “YAML Checker” and add, enable or reload it.',
       'YAML Checker is not loaded. Ask an administrator to check the integration.'],
-    pl: ['YAML Checker nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „YAML Checker” i dodaj ją, włącz albo przeładuj.',
+    pl: ['YAML Checker nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „YAML Checker” i dodaj ją, włącz albo wybierz „Wczytaj ponownie”.',
       'YAML Checker nie jest załadowany. Poproś administratora o sprawdzenie integracji.'] },
   disabled: {
     en: ['YAML Checker is disabled. In Settings → Devices & services, enable “YAML Checker”.', 'YAML Checker is disabled. Ask an administrator to enable the integration.'],
@@ -5161,6 +5169,7 @@ ${_RESPONSIVE_CONTROL_CSS}
   }
 
   disconnectedCallback() {
+    ycForgetCard(this);
     if (this._isSmall()) {
       this._unbindSmall?.(); this._unbindSmall = null;
       this._lastSmallHtml = null; this._renderedMode = null;

@@ -46,6 +46,8 @@
 | Brak miejsca (zapis pamięci się nie udaje) | ✘ wyjątek przed wysyłką: brak powiadomienia, w tej sesji już nigdy | powiadomienie i telefon działają, ostrzeżenie w logu | SE `failed_save_does_not_stop` |
 | Uszkodzony plik pamięci | ✔ HA odkłada `.corrupt`, start od pustej pamięci (telefon może dostać wiadomość drugi raz) | bez zmian | SE `damaged_or_newer_memory` |
 | Plik pamięci z nowszej wersji | ✔ start od pustej pamięci, plik zostaje nadpisany | bez zmian: bez zapisu każdy restart wysyłałby na telefon | SE `damaged_or_newer_memory` |
+| Brak miejsca, który HA tylko loguje (`Store.async_save` nie zgłasza błędu) | ✘ pamięć uznana za zapisaną | zapis liczy się dopiero po odczycie z dysku; ostrzeżenie w logu, ponowna próba przy następnym skanie | SE `write_error_that_home_assistant_only_logs` |
+| Plik pamięci przywrócony z kopii przy działającym HA | ✘ HA zna katalog `.storage` tylko ze startu: plik wygląda na brakujący i zostaje po cichu nadpisany | przeładowanie integracji go czyta; bez przeładowania nowszy stan zastępuje plik z ostrzeżeniem w logu | SE `file_put_back_while_home_assistant_runs`, `file_put_back_while_loaded` |
 | Plik pamięci 5.4.3 | – | czytany; zamknięcia z 5.4.3 nie są znane, więc trwający problem pokaże się raz bez telefonu | SE `memory_of_5_4_3` |
 | Zmiana języka HA lub opcji panelu | ✘ tekst zostaje w starym języku | nowy tekst przy najbliższym skanie, telefon milczy | SE `language_change` |
 
@@ -74,6 +76,7 @@ A = administrator, D = domownik.
 | Integracja wyłączona, także po restarcie HA | wszystkie | ✘ „Nieskonfigurowane” albo „nie jest załadowany” bez rozróżnienia | osobne zdanie dla A i D; rozstrzyga jedno `config_entries/get` | NL |
 | Integracja nieskonfigurowana (sama karta) | małe | ✘ jw. | „Integracja nie jest skonfigurowana”, osobne zdanie dla A i D | NL |
 | jw. | pełna | ✔ bez komunikatu | bez stałego komunikatu; w wyniku skanu w Plikach i przy „Składnia YAML niezweryfikowana” we Wklej: „Do tego sprawdzenia potrzebna jest opcjonalna integracja YAML Checker.” | NL |
+| Karta usunięta z pulpitu albo opuszczona, gdy czeka na wspólną odpowiedź lub już ją ma | wszystkie | ✘ odpięta karta zostaje w pamięci przeglądarki | wypisuje się od razu, po ponownym wstawieniu wraca; nie zostawia nasłuchów | NL `leave_nothing_behind`, `is_not_kept` |
 | Integracja działa, encje wyniku wyłączone | małe; pełna | ✘ fałszywe „nie jest załadowany” | „Brak danych · Jego encje są wyłączone”, „Sprawdź teraz” działa; pełna nic nie twierdzi | NL |
 | HA się uruchamia (NOT_RUNNING, STARTING) | wszystkie | ✘ „nie jest załadowany” | „Home Assistant się uruchamia”, bez zapytań | NL |
 | Brak odpowiedzi o stan integracji, szybkie zmiany `hass` | wszystkie | – | jedno zapytanie na połączenie; po błędzie odstępy 5–120 s; bez fałszywych twierdzeń | NL |

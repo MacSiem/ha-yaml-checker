@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+import json
 import logging
 import random
 
@@ -603,6 +604,57 @@ async def test_damaged_or_newer_memory_starts_empty(hass, scanner, hass_storage,
     assert _shown(hass)
     assert hass_storage[nt.STORE_KEY]["data"] == {"version": 1, "notified": ["automations.yaml", "scripts.yaml"]}
     assert entry.runtime_data.coordinator.errors == 2
+
+
+async def _logged_only(self, *_args):
+    """What Home Assistant's Store does with a write error: a line in the log, and no exception."""
+    self._data = None
+
+
+async def test_a_write_error_that_home_assistant_only_logs_is_not_a_save(hass, scanner, monkeypatch, caplog):
+    entry = await _entry(hass, WITH_PHONE)
+    monkeypatch.setattr(integration.ConfirmedStore, "_async_handle_write_data", _logged_only)
+    phone = async_mock_service(hass, "notify", PHONE)
+    caplog.set_level(logging.WARNING)
+    await _start(hass, entry)
+    assert _shown(hass) and len(phone) == 1
+    assert entry.runtime_data.notifier._saved is None, "not taken for stored"
+    assert "memory could not be stored" in caplog.text and "last scan could not be stored" in caplog.text
+
+
+async def test_a_file_put_back_while_home_assistant_runs_is_read(hass, tmp_path):
+    folder = tmp_path / ".storage"
+    folder.mkdir()
+    hass.config.config_dir = str(tmp_path)
+    plain, ours = (kind(hass, 1, nt.STORE_KEY) for kind in (integration.Store, integration.ConfirmedStore))
+    await plain._manager.async_initialize()
+    assert await ours.async_load() is None
+    data = {"version": 1, "notified": ["a.yaml"], "dismissed": ["a.yaml"]}
+    path = folder / nt.STORE_KEY
+    path.write_text(json.dumps({"version": 1, "minor_version": 1, "key": nt.STORE_KEY, "data": data}))
+    assert await plain.async_load() is None, "Home Assistant knows the folder as it was at its start"
+    assert await ours.async_load() == data
+    path.write_text("{ damaged")
+    with pytest.raises(ValueError):
+        await ours.async_load()
+    path.write_text(json.dumps({"version": 2, "key": nt.STORE_KEY, "data": data}))
+    with pytest.raises(ValueError):
+        await ours.async_load()
+
+
+async def test_a_file_put_back_while_loaded_is_not_replaced_silently(hass, scanner, hass_storage, caplog):
+    entry = await _setup(hass)
+    caplog.set_level(logging.WARNING)
+    scanner.result = _result("automations.yaml")
+    await _scan(hass, entry)
+    assert "changed outside" not in caplog.text, "our own saves say nothing"
+    hass_storage[nt.STORE_KEY]["data"] = {"version": 1, "notified": ["old.yaml"]}
+    await _scan(hass, entry)
+    assert hass_storage[nt.STORE_KEY]["data"]["notified"] == ["old.yaml"], "nothing new to store"
+    scanner.result = _result("automations.yaml", "scenes.yaml")
+    await _scan(hass, entry)
+    assert "changed outside YAML Checker" in caplog.text
+    assert hass_storage[nt.STORE_KEY]["data"]["notified"] == ["automations.yaml", "scenes.yaml"]
 
 
 async def test_memory_of_5_4_3_shows_a_lasting_error_without_phones(hass, scanner, hass_storage):

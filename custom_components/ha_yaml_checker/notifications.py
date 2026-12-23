@@ -370,11 +370,23 @@ class ErrorNotifier:
             memory = self._memory()
             if memory == self._saved:
                 return
+            await self._warn_about_a_replaced_file()
             try:
                 await self._store.async_save(memory)
                 self._saved = memory
             except Exception:  # noqa: BLE001 - e.g. a full disk; the message matters more
                 _LOGGER.warning("YAML Checker: notification memory could not be stored", exc_info=True)
+
+    async def _warn_about_a_replaced_file(self) -> None:
+        """What is known now is newer than a file put back meanwhile, but it is not replaced silently."""
+        try:
+            on_disk = await self._store.async_load()
+        except Exception:  # noqa: BLE001 - unreadable, damaged or written by a newer version
+            _LOGGER.warning("YAML Checker: the notification memory on disk is unreadable; the current one replaces it")
+            return
+        if on_disk is not None and on_disk != self._saved:
+            _LOGGER.warning("YAML Checker: the notification memory on disk was changed outside YAML Checker; the current "
+                            "one replaces it. To use a restored file, reload YAML Checker right after restoring it")
 
     async def _forget(self) -> None:
         async_withdraw(self.hass)

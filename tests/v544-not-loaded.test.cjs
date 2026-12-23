@@ -15,7 +15,7 @@ const flush = async () => { for (let index = 0; index < 8; index++) await turn()
 const text = node => node?.textContent.replace(/\s+/g, ' ').trim();
 const notLoaded = { code: 'not_loaded', message: 'YAML Checker is not loaded', translation_key: 'not_loaded', translation_domain: 'ha_yaml_checker' };
 const EXPECTED = { en: /YAML Checker is not loaded\. In Settings → Devices & services, find “YAML Checker” and add, enable or reload it\./,
-  pl: /YAML Checker nie jest załadowany\. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „YAML Checker” i dodaj ją, włącz albo przeładuj\./ };
+  pl: /YAML Checker nie jest załadowany\. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „YAML Checker” i dodaj ją, włącz albo wybierz „Wczytaj ponownie”\./ };
 const MEMBER = { en: /YAML Checker is not loaded\. Ask an administrator to check the integration\./, pl: /YAML Checker nie jest załadowany\. Poproś administratora o sprawdzenie integracji\./ };
 // The integration's entities as Home Assistant keeps them: loaded, not loaded
 // (unavailable + restored) or, with a disabled entry or disabled entities, none.
@@ -147,7 +147,7 @@ const SAYS = {
   absent: { en: ['Not set up', 'The integration is not set up', 'The YAML Checker integration is not set up. In Settings → Devices & services, add “YAML Checker”.', 'The YAML Checker integration is not set up. Ask an administrator to add it.'],
     pl: ['Nieskonfigurowane', 'Integracja nie jest skonfigurowana', 'Integracja YAML Checker nie jest skonfigurowana. W menu Ustawienia → Urządzenia oraz usługi dodaj integrację „YAML Checker”.', 'Integracja YAML Checker nie jest skonfigurowana. Poproś administratora o jej dodanie.'] },
   not_loaded: { en: ['Unavailable', 'YAML Checker is not loaded', 'YAML Checker is not loaded. In Settings → Devices & services, find “YAML Checker” and add, enable or reload it.', 'YAML Checker is not loaded. Ask an administrator to check the integration.'],
-    pl: ['Niedostępna', 'YAML Checker nie jest załadowany', 'YAML Checker nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „YAML Checker” i dodaj ją, włącz albo przeładuj.', 'YAML Checker nie jest załadowany. Poproś administratora o sprawdzenie integracji.'] },
+    pl: ['Niedostępna', 'YAML Checker nie jest załadowany', 'YAML Checker nie jest załadowany. W menu Ustawienia → Urządzenia oraz usługi znajdź integrację „YAML Checker” i dodaj ją, włącz albo wybierz „Wczytaj ponownie”.', 'YAML Checker nie jest załadowany. Poproś administratora o sprawdzenie integracji.'] },
   entities_off: { en: ['No data', 'Its entities are disabled', 'The YAML Checker entities with the scan result are disabled. In Settings → Devices & services → YAML Checker, enable them.', 'The YAML Checker entities with the scan result are disabled. Ask an administrator to enable them.'],
     pl: ['Brak danych', 'Jego encje są wyłączone', 'Encje YAML Checker z wynikiem skanu są wyłączone. Włącz je w menu Ustawienia → Urządzenia oraz usługi → YAML Checker.', 'Encje YAML Checker z wynikiem skanu są wyłączone. Poproś administratora o ich włączenie.'] },
 };
@@ -308,3 +308,55 @@ for (const [language, needs] of [['en', 'This check needs the optional YAML Chec
     assert.doesNotMatch(text(root.querySelector('.card')), /Ask an administrator to add|Poproś administratora o jej|nie jest skonfigurowana|not set up/);
   });
 }
+
+test('small cards added and removed leave nothing behind', async t => {
+  let asked = 0;
+  const { window, card } = mount(t, { variant: 'tile' }, { ...own('none'), entry: () => { asked++; return ENTRY.disabled; } });
+  await flush();
+  const record = card._entryRecord, listeners = new Map();
+  assert.ok(record.cards.has(card));
+  for (const target of [window, window.document]) {
+    const { addEventListener: add, removeEventListener: remove } = target;
+    target.addEventListener = (type, ...rest) => { listeners.set(type, (listeners.get(type) || 0) + 1); return add.call(target, type, ...rest); };
+    target.removeEventListener = (type, ...rest) => { listeners.set(type, (listeners.get(type) || 0) - 1); return remove.call(target, type, ...rest); };
+  }
+  const added = [];
+  for (let index = 0; index < 60; index++) {
+    const other = window.document.createElement('ha-yaml-checker');
+    other.setConfig({ type: 'custom:ha-yaml-checker', ...(index % 4 ? { variant: ['button', 'tile', 'compact'][index % 3] } : {}) });
+    window.document.body.append(other);
+    other.hass = card._hass;
+    added.push(other);
+  }
+  await flush();
+  assert.equal(record.cards.size, 61);
+  assert.equal(asked, 1);
+  // Moved in the dashboard editor: taken out and put back in one step.
+  window.document.body.prepend(added[0]);
+  assert.ok(record.cards.has(added[0]));
+  for (const other of added) other.remove();
+  card.remove();
+  assert.equal(record.cards.size, 0);
+  for (const other of added) assert.equal(other._entryRecord, null);
+  // Home Assistant may still hand its state to a removed card.
+  for (const other of added) other.hass = { ...card._hass };
+  await flush();
+  assert.equal(record.cards.size, 0);
+  // jsdom itself keeps one mouseover and one mouseout for :hover; the card uses neither.
+  assert.deepEqual([...listeners].filter(([type, count]) => count !== 0 && !/^mouse(over|out)$/.test(type)), [], 'every listener outside the card is removed');
+  window.document.body.append(card);
+  assert.ok(record.cards.has(card), 'put back: listening again');
+});
+
+test('a card removed while the question is on its way is not kept', async t => {
+  let answer;
+  const { card } = mount(t, { variant: 'tile' }, { ...own('none'), entry: () => new Promise(done => { answer = done; }) });
+  await flush();
+  const record = card._entryRecord;
+  card.remove();
+  assert.equal(record.cards.size, 0);
+  answer(ENTRY.disabled);
+  await flush();
+  assert.equal(record.cards.size, 0);
+  assert.equal(record.value, 'disabled');
+});
