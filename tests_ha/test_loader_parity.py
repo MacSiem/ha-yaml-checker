@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from homeassistant.config import async_hass_config_yaml
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util.yaml.loader import Secrets, load_yaml
 
@@ -33,8 +34,7 @@ SAMPLES = {
 }
 # What only Home Assistant's constructors refuse; the parser alone accepts all of it.
 REFUSED = {
-    "secret_unknown": "a: !secret nope\n", "secret_empty": "a: !secret\n", "secret_logger": "a: !secret logger\n",
-    "secret_list": "a: !secret [token]\n", "secret_after_include": "a: !include inc.yaml\nb: !secret nope\n",
+    "secret_empty": "a: !secret\n", "secret_list": "a: !secret [token]\n",
     "env_missing": "a: !env_var YC_SURELY_NOT_SET\n", "env_empty": "a: !env_var\n",
     "unknown_tag": "a: !nope x\n", "unknown_tag_map": "a: !lambda {b: 1}\n", "unknown_yaml_tag": "a: !!python/name:os.system x\n",
     "merge_scalar": "a:\n  <<: 1\n", "merge_list_of_scalars": "a: {<<: [1, 2]}\n", "merge_alias_scalar": "a: &x 1\nb: {<<: *x}\n",
@@ -44,6 +44,18 @@ REFUSED = {
     "recursive_list": "a: &x [*x]\n", "recursive_map": "a: &x {b: *x}\n", "recursive_deeper": "a: &x\n  b: [1, {c: *x}]\n",
     "include_without_name": "a: !include\n", "include_dir_without_name": "a: !include_dir_list\n",
     "include_of_a_list": "a: !include [inc.yaml]\n", "pairs_of_two": "a: !!pairs [{b: 1, c: 2}]\n",
+}
+# The one allowed difference: Home Assistant refuses a secret that is not there,
+# the scan never opens secrets.yaml and so passes it.
+MISSING_SECRET = {
+    "secret_unknown": "a: !secret nope\n", "secret_logger": "a: !secret logger\n",
+    "secret_after_include": "a: !include inc.yaml\nb: !secret nope\n",
+}
+# The same difference in whole trees: no secret of that name, or no usable secrets.yaml.
+MISSING_SECRET_TREES = {
+    "secret_of_a_folder_below", "secret_of_a_sibling", "package_without_the_secret", "merge_list_dir",
+    "secrets_include_of_nothing", "secrets_empty", "secrets_list", "secrets_broken", "secrets_not_utf8",
+    "secrets_using_a_secret", "secrets_impossible_value", "no_secrets_at_all",
 }
 ACCEPTED = {
     "secret_in_key": "!secret token : 1\n", "env_set": "a: !env_var YC_PARITY_SET\n", "env_default_words": "a: !env_var YC_NOPE two words\n",
@@ -88,6 +100,11 @@ def test_what_home_assistant_refuses_is_an_error(config: Path, monkeypatch: pyte
     monkeypatch.delenv("YC_SURELY_NOT_SET", raising=False)
     assert {name: verdicts(config, content) for name, content in REFUSED.items()
             if verdicts(config, content) != (False, "fail")} == {}
+
+
+def test_a_missing_secret_is_the_only_difference(config: Path) -> None:
+    assert {name: verdicts(config, content) for name, content in MISSING_SECRET.items()} == {
+        name: (False, "pass") for name in MISSING_SECRET}
 
 
 def test_without_libyaml_both_use_the_python_parser(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -173,7 +190,48 @@ TREES = {
 def test_whole_trees_agree(name: str, tmp_path: Path) -> None:
     loads, rows = tree_verdicts(tmp_path, TREES[name])
     failed = sorted(file for file, status in rows.items() if status == "fail")
-    assert loads is not bool(failed), failed
-    if name.startswith(("secrets_", "broken_")) and failed:
-        # One understandable error on the secrets file, none per use.
-        assert failed == ["sub/secrets.yaml" if name == "secret_file_that_is_an_include" else "secrets.yaml"]
+    if name in MISSING_SECRET_TREES:
+        assert (loads, failed) == (False, [])
+    else:
+        assert loads is not bool(failed), failed
+
+
+# name -> files; what Home Assistant needs to be a mapping (config.py), beyond the loader.
+P = "homeassistant:\n  packages: !include_dir_named p\n"
+INLINE = "homeassistant:\n  packages:\n    one: "
+TYPES = {
+    "root_list": {ROOT: "- a\n"}, "root_scalar": {ROOT: "just text\n"}, "root_empty": {ROOT: ""},
+    "root_include_of_a_list": {ROOT: "!include x.yaml\n", "x.yaml": "- 1\n"},
+    "root_include_of_nothing_in_it": {ROOT: "!include x.yaml\n", "x.yaml": ""},
+    "core_list": {ROOT: "homeassistant: [a]\n"}, "core_scalar": {ROOT: "homeassistant: 5\n"},
+    "core_empty": {ROOT: "homeassistant:\n"}, "core_included_list": {ROOT: "homeassistant: !include x.yaml\n", "x.yaml": "- 1\n"},
+    "packages_list": {ROOT: "homeassistant:\n  packages: [a]\n"}, "packages_nothing": {ROOT: "homeassistant:\n  packages:\n"},
+    "packages_dir_list": {ROOT: "homeassistant:\n  packages: !include_dir_list p\n", "p/a.yaml": "sun:\n"},
+    "packages_from_a_file": {ROOT: "homeassistant:\n  packages: !include x.yaml\n", "x.yaml": "one: !include y.yaml\n", "y.yaml": "- 1\n"},
+    "packages_merge_named": {ROOT: "homeassistant:\n  packages: !include_dir_merge_named p\n", "p/a.yaml": "one: [1]\n"},
+    "package_list": {ROOT: P, "p/a.yaml": "- 1\n"}, "package_scalar": {ROOT: P, "p/a.yaml": "text\n"},
+    "package_empty_file": {ROOT: P, "p/a.yaml": ""}, "package_fine": {ROOT: P, "p/a.yaml": "sun:\nscript: {}\n"},
+    "package_nothing_inline": {ROOT: INLINE + "\n"}, "package_inline_list": {ROOT: INLINE + "[1]\n"},
+    "package_domain_scalar": {ROOT: P, "p/a.yaml": "script: 5\n"},
+    "package_domain_included_scalar": {ROOT: P, "p/a.yaml": "script: !include ../s.yaml\n", "s.yaml": "text\n"},
+    "package_domain_env": {ROOT: INLINE + "{script: !env_var YC_PARITY_SET}\n"},
+    "other_domain_of_any_type": {ROOT: "script: 5\nautomation: text\n"},
+}
+
+
+@pytest.mark.parametrize("name", TYPES)
+async def test_types_agree_with_home_assistant(name: str, hass, tmp_path: Path, caplog) -> None:
+    os.environ["YC_PARITY_SET"] = "x"
+    hass.config.config_dir = str(tmp_path)
+    for file, content in TYPES[name].items():
+        path = tmp_path / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    try:
+        await async_hass_config_yaml(hass)
+        accepts = "Invalid package" not in caplog.text and "Setup of package" not in caplog.text
+    except Exception:  # noqa: BLE001
+        accepts = False
+    result = await hass.async_add_executor_job(syntax.scan_files, tmp_path)
+    failed = [row["file"] for row in result["files"] if row["status"] == "fail"]
+    assert accepts is not bool(failed), (accepts, failed)

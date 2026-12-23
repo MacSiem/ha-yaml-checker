@@ -50,15 +50,14 @@ _REASON_MESSAGES = {
     "too_deep": "Includes are nested too deeply",
     "invalid_include": "Include tag without a valid file name",
     # Files with an error that is not about syntax.
-    "secret_missing": "A !secret name is not in secrets.yaml",
     "env_missing": "An !env_var variable is not set and has no default",
     "unknown_tag": "Unknown YAML tag",
     "bad_merge": "A << merge needs a mapping or a list of mappings",
     "bad_value": "A value cannot be read, for example an impossible date",
     "recursive_anchor": "An anchor contains itself",
     "include_without_name": "Include tag without a file name",
-    "secrets_invalid": "secrets.yaml has an error or is not a list of name: value lines",
-    "secrets_unreadable": "secrets.yaml cannot be read",
+    "not_a_mapping": "Home Assistant needs name: value pairs here",
+    "bad_package": "Home Assistant cannot use this package: wrong type",
 }
 _is_warning = is_warning
 
@@ -178,6 +177,7 @@ def _clean_last_scan(data: Any) -> dict[str, Any] | None:
     for field in _LAST_SCAN_FIELDS:
         clean[field] = _count(data.get(field))
     clean["list_incomplete"] = data.get("list_incomplete") is True
+    clean["secret_uses"] = _count(data.get("secret_uses")) or 0
     return clean
 
 
@@ -198,6 +198,7 @@ class ScanCoordinator:
         self.files_not_covered: int | None = None
         self.outside_include_graph: int | None = None
         self.list_incomplete = False
+        self.secret_uses = 0
         self._lock, self._save_lock = asyncio.Lock(), asyncio.Lock()
         # The stored summary as last read or written by this run.
         self._stored: Any = None
@@ -219,6 +220,7 @@ class ScanCoordinator:
             cover = coverage(result)
             self.files_not_covered, self.outside_include_graph = cover["files_not_covered"], cover["outside_include_graph"]
             self.list_incomplete = result.get("list_incomplete") is True
+            self.secret_uses = _count(result.get("secret_uses")) or 0
             async_update_repairs(self.hass, result)
             async_dispatcher_send(self.hass, SIGNAL_UPDATE)
             self.hass.bus.async_fire(EVENT_SCAN_COMPLETED, {
@@ -254,6 +256,7 @@ class ScanCoordinator:
         self.include_references = data["include_references"]
         self.files_not_covered, self.outside_include_graph = data["files_not_covered"], data["outside_include_graph"]
         self.list_incomplete = data["list_incomplete"]
+        self.secret_uses = data["secret_uses"]
 
     async def _async_save_last_scan(self) -> None:
         if self._store is None:
@@ -262,6 +265,8 @@ class ScanCoordinator:
         data.update({field: getattr(self, field) for field in _LAST_SCAN_FIELDS})
         if self.list_incomplete:
             data["list_incomplete"] = True
+        if self.secret_uses:
+            data["secret_uses"] = self.secret_uses
         async with self._save_lock:
             await self._warn_about_a_replaced_file()
             try:

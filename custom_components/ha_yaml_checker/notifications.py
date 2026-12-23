@@ -38,7 +38,7 @@ import time
 from typing import Any
 
 from .const import DOMAIN, PANEL_URL_PATH
-from .syntax import ROOT_FILE, error_files
+from .syntax import ROOT_FILE, error_files, other_errors
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,8 +70,12 @@ TEXT = {
         "where_card": "Administrators can see the file names and lines in the YAML Checker card → **Files**.",
         "action": ("Until the errors are corrected, Home Assistant may not load these files at the next restart or "
                    "reload. This notification disappears by itself when a scan finds no syntax errors."),
+        "other_title": "YAML Checker: error in {files}",
+        "other_intro": "The file scan found an error that stops Home Assistant from loading YAML in {files}.",
+        "other_action": ("Until the errors are corrected, Home Assistant may not load these files at the next restart or "
+                         "reload. This notification disappears by itself when a scan finds no errors."),
         "test_title": "YAML Checker: test notification",
-        "test": ("Notifications work. This is where YAML Checker reports a new YAML syntax error found by a "
+        "test": ("Notifications work. This is where YAML Checker reports a new YAML error found by a "
                  "file scan."),
     },
     "pl": {
@@ -82,8 +86,12 @@ TEXT = {
         "action": ("Dopóki błędy nie zostaną poprawione, Home Assistant może nie wczytać tych plików przy następnym "
                    "uruchomieniu albo przeładowaniu. To powiadomienie zniknie samo, gdy skan nie znajdzie błędów "
                    "składni."),
+        "other_title": "YAML Checker: błąd w {files}",
+        "other_intro": "Skan plików znalazł błąd, przez który Home Assistant nie wczyta YAML w {files}.",
+        "other_action": ("Dopóki błędy nie zostaną poprawione, Home Assistant może nie wczytać tych plików przy następnym "
+                         "uruchomieniu albo przeładowaniu. To powiadomienie zniknie samo, gdy skan nie znajdzie błędów."),
         "test_title": "YAML Checker: powiadomienie testowe",
-        "test": ("Powiadomienia działają. Tak YAML Checker zgłosi nowy błąd składni YAML znaleziony przez skan "
+        "test": ("Powiadomienia działają. Tak YAML Checker zgłosi nowy błąd YAML znaleziony przez skan "
                  "plików."),
     },
 }
@@ -124,8 +132,10 @@ def texts(failing: list[dict[str, Any]], lang: str, *, panel: bool = True) -> tu
     words = TEXT[lang]
     count = _files(len({row["file"] for row in failing}), lang)
     where = words["where_panel"].format(panel=PANEL_URL_PATH) if panel else words["where_card"]
-    message = "\n".join([words["intro"].format(files=count), "", f"{where} {words['action']}"])
-    return words["title"].format(files=count), message
+    # "Syntax error" only when every one of them is one.
+    kind = "other_" if any(row.get("reason") for row in failing) else ""
+    message = "\n".join([words[f"{kind}intro"].format(files=count), "", f"{where} {words[f'{kind}action']}"])
+    return words[f"{kind}title"].format(files=count), message
 
 
 async def async_deliver(hass, title: str, message: str, services: list[str], persistent_id: str) -> dict[str, list[str]]:
@@ -225,6 +235,12 @@ async def _async_send(hass, shared: _Shared, service: str, sending: _Sending, ti
     _hand_over(hass, shared, service)
 
 
+def _clean_other(data, files) -> set[str]:
+    """Announced files whose error is not a syntax error ("other" in the memory)."""
+    stored = data.get("other") if isinstance(data, dict) else None
+    return {item for item in stored if isinstance(item, str) and item in files} if isinstance(stored, list) else set()
+
+
 def _clean_memory(data) -> tuple[dict[str, list[str]], list[str], dict[str, dict[str, Any]]]:
     """(files announced with their chains, files the user closed, phones still waiting) from the stored memory.
 
@@ -262,6 +278,7 @@ class ErrorNotifier:
         self.config = notification_config(options)
         self._shared: _Shared = hass.data.setdefault(SHARED, _Shared())
         self._files: dict[str, list[str]] = {}
+        self._other: set[str] = set()
         # Files on the notification the user closed; shown again only with another one.
         self._dismissed: list[str] = []
         self._pending: dict[str, dict[str, Any]] = {}
@@ -282,6 +299,7 @@ class ErrorNotifier:
             data = None
         self._saved = data
         self._files, self._dismissed, pending = _clean_memory(data)
+        self._other = _clean_other(data, self._files)
         self._pending = {name: state for name, state in pending.items() if name in self.config["notify_services"]}
         self._listen()
         self._shared.notifier = self
@@ -359,11 +377,18 @@ class ErrorNotifier:
         """Announced files with their chains (see error_files)."""
         return dict(self._files)
 
+    @property
+    def other(self) -> set[str]:
+        """Announced files whose error is not a syntax error."""
+        return set(self._other)
+
     def _memory(self) -> dict[str, Any]:
         data: dict[str, Any] = {"version": STORE_VERSION, "notified": self.notified}
         chains = {name: list(chain) for name, chain in sorted(self._files.items()) if chain}
         if chains:
             data["chains"] = chains
+        if self._other:
+            data["other"] = sorted(self._other)
         if self._dismissed:
             data["dismissed"] = list(self._dismissed)
         if self._pending:
@@ -400,6 +425,7 @@ class ErrorNotifier:
         self._drop_retry()
         had_memory = bool(self.notified)
         self._files, self._dismissed, self._pending = {}, [], {}
+        self._other = set()
         self._confirmed = False
         if had_memory or self._saved is not None:
             await self._save()
@@ -424,6 +450,7 @@ class ErrorNotifier:
                 return False
             new = bool(failing.keys() - self._files.keys())
             self._files = failing | unchecked
+            self._other = other_errors(result, self._files, self._other)
             self._dismissed = [name for name in self._dismissed if name in self.notified]
             if new:
                 self._shared.round += 1
@@ -439,7 +466,7 @@ class ErrorNotifier:
             return new
 
     def _texts(self) -> tuple[str, str]:
-        return texts([{"file": name} for name in self.notified], language(self.hass), panel=self.panel)
+        return texts([{"file": name, "reason": name in self._other} for name in self.notified], language(self.hass), panel=self.panel)
 
     def _show(self) -> None:
         """Create, bring back after a restart or replace a changed text. Never phones."""

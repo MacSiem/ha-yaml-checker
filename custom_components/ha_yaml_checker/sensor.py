@@ -76,6 +76,9 @@ class FilesScanned(YAMLCheckerEntity, SensorEntity):
         # list_incomplete (only when true): a file or folder that was not read
         # may name further files, so the counts are not the whole configuration.
         unlisted = {"list_incomplete": True} if self.coordinator.list_incomplete else {}
-        return {**unlisted, "files_not_covered": self.coordinator.files_not_covered,
+        # secret_uses (only when there are any): !secret tags, whose names are
+        # not checked because secrets.yaml is never opened. A count only.
+        secrets = {"secret_uses": self.coordinator.secret_uses} if self.coordinator.secret_uses else {}
+        return {**unlisted, **secrets, "files_not_covered": self.coordinator.files_not_covered,
                 "outside_include_graph": self.coordinator.outside_include_graph,
                 "includes_not_checked": self.coordinator.include_references}

@@ -136,19 +136,17 @@ class IncludeGraph(unittest.TestCase):
         self.assertEqual(self.rows(result)["packages/real.yaml"]["status"], "pass")
         self.assertNotIn("linked.yaml", self.rows(result), "a linked root file is not listed twice")
 
-    def test_secrets_yaml_gives_names_only_and_no_value_reaches_the_result(self) -> None:
+    def test_secrets_yaml_is_never_opened_and_secret_stays_opaque(self) -> None:
         write(self.root, "configuration.yaml", "api: !secret api_key\nmore: !include secrets.yaml\nx: !include_dir_named conf\n")
         write(self.root, "secrets.yaml", "api_key: PRIVATE-CANARY\n")
-        write(self.root, "conf/secrets.yaml", "other: PRIVATE-CANARY\n")
+        write(self.root, "conf/secrets.yaml", "api_key: PRIVATE-CANARY\n")
         write(self.root, "conf/a.yaml", "k: !secret other\n")
         real_open = os.open
         opened = []
         with mock.patch.object(MODULE.os, "open", side_effect=lambda name, *a, **k: opened.append(str(name)) or real_open(name, *a, **k)), \
                 mock.patch.object(builtins, "open", side_effect=AssertionError("no builtin open")):
             result = self.scan()
-        self.assertEqual(sorted(name for name in opened if "secrets" in name), ["secrets.yaml", "secrets.yaml"],
-                         "one read per folder that is asked")
-        self.assertNotIn("PRIVATE", repr(result))
+        self.assertFalse([name for name in opened if "secrets" in name])
         rows = self.rows(result)
         self.assertEqual(rows["secrets.yaml"], {"file": "secrets.yaml", "status": "skipped", "reason": "secret_file"})
         self.assertEqual(rows["conf/a.yaml"]["status"], "pass")
@@ -171,7 +169,7 @@ class IncludeGraph(unittest.TestCase):
 
     def test_errors_are_attributed_to_the_right_file_and_line(self) -> None:
         write(self.root, "configuration.yaml", "homeassistant:\n  packages: !include_dir_named packages\n")
-        write(self.root, "packages/good.yaml", "a: 1\n")
+        write(self.root, "packages/good.yaml", "a: []\n")
         write(self.root, "packages/deep/bad.yaml", "a: 1\nb: 2\nc: [unterminated\n")
         write(self.root, "packages/tagged.yaml", "x: !include\n")
         result = self.scan()

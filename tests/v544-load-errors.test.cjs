@@ -46,10 +46,10 @@ test('5.4 with both count sensors disabled says "N files", nothing about include
 test('a file Home Assistant would not load shows the reason in the card language', async t => {
   const result = { schema: 'ha-yaml-file-scan-v2', scope: 'include_graph', include_problems: [], include_notes: [],
     not_covered: { include_references: 0, files: 0, outside_include_graph: 0 },
-    files: [{ file: 'configuration.yaml', status: 'fail', reason: 'secret_missing', line: 2, column: 4 },
+    files: [{ file: 'configuration.yaml', status: 'fail', reason: 'env_missing', line: 2, column: 4 },
       { file: 'secrets.yaml', status: 'skipped', reason: 'secret_file' }] };
-  for (const [language, label, reason] of [['en', /❌ error 2:4/, 'This !secret name is not in secrets.yaml'],
-    ['pl', /❌ błąd 2:4/, 'Brak tej nazwy z !secret w secrets.yaml']]) {
+  for (const [language, label, reason] of [['en', /❌ error 2:4/, 'The !env_var variable is not set and has no default'],
+    ['pl', /❌ błąd 2:4/, 'Zmienna z !env_var nie jest ustawiona i nie ma wartości domyślnej']]) {
     const { card, root } = mount(t, {}, { language, states: {} });
     card._hass.callWS = async message => message.type === 'ha_yaml_checker/scan_files' ? result : [];
     card.setActiveTab('file-scanner');
@@ -58,4 +58,34 @@ test('a file Home Assistant would not load shows the reason in the card language
     assert.match(text(row.querySelector('.file-status-icon')), label);
     assert.equal(text(row.querySelector('.file-reason')), reason);
   }
+});
+
+const counted = (uses, errors = '0') => ({ 'sensor.yc_issues_found': { state: errors, attributes: {} },
+  'sensor.yc_files_scanned': { state: '7', attributes: { files_not_covered: 0, ...(uses ? { secret_uses: uses } : {}) } },
+  'sensor.yc_warnings': { state: '0', attributes: {} } });
+const ALL = ['issues_found', 'files_scanned', 'warnings'];
+
+test('files that use !secret: the full card says secrets were not checked, the verdict and colour stay', t => {
+  for (const [language, value, note] of [['en', 'No errors', /whether your secrets exist \(!secret uses: 4\).*Developer tools → YAML → Check configuration/],
+    ['pl', 'Bez błędów', /czy sekrety istnieją \(użycia !secret: 4\).*Narzędzia deweloperskie → YAML → Sprawdź konfigurację/]]) {
+    const { root } = mount(t, {}, { language, states: counted(4), registered: ALL });
+    const line = root.querySelector('[data-yc-last-scan]');
+    assert.equal(line.dataset.state, 'ok');
+    assert.match(text(line.querySelector('[data-yc-last-scan-text]')), new RegExp(`^${value} ·`));
+    assert.match(text(line.querySelector('[data-yc-secrets]')), note);
+  }
+  assert.equal(mount(t, {}, { states: counted(0), registered: ALL }).root.querySelector('[data-yc-secrets]'), null);
+  const tile = mount(t, { variant: 'tile' }, { states: counted(4), registered: ALL }).root;
+  assert.equal(text(tile.querySelector('.hat-l-value')), 'No errors');
+  assert.doesNotMatch(tile.querySelector('.hat-l').textContent, /secret/i);
+});
+
+test('the Files tab says it next to the result, with a number only', async t => {
+  const result = { schema: 'ha-yaml-file-scan-v2', scope: 'include_graph', include_problems: [], include_notes: [], secret_uses: 2,
+    not_covered: { include_references: 0, files: 0, outside_include_graph: 0 }, files: [{ file: 'configuration.yaml', status: 'pass' }] };
+  const { card, root } = mount(t, {}, { states: {} });
+  card._hass.callWS = async message => message.type === 'ha_yaml_checker/scan_files' ? result : [];
+  card.setActiveTab('file-scanner');
+  await card._runFileScan();
+  assert.match(text(root.querySelector('[data-secrets-unchecked]')), /!secret uses: 2/);
 });

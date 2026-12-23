@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import builtins
 import importlib.util
+import io
 import json
-import logging
 import os
 from pathlib import Path
 import tempfile
@@ -33,64 +34,80 @@ class LoadErrors(unittest.TestCase):
         result = MODULE.scan_files(self.root)
         return {row["file"]: row for row in result["files"]}, result
 
+    def forbid_secrets(self):
+        """Any attempt to open a secrets.yaml, by any call, fails the test."""
+        def guard(real):
+            def opened(name, *args, **kwargs):
+                if not isinstance(name, int):
+                    path = os.fsdecode(name)
+                    if os.path.basename(path) == "secrets.yaml" or (kwargs.get("dir_fd") is None
+                            and os.path.basename(os.path.realpath(path)) == "secrets.yaml"):
+                        raise AssertionError(f"secrets.yaml opened: {path}")
+                return real(name, *args, **kwargs)
+            return opened
+
+        for target, name in ((os, "open"), (builtins, "open"), (io, "open")):
+            patch = mock.patch.object(target, name, guard(getattr(target, name)))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_secrets_yaml_is_never_opened_however_it_is_named(self) -> None:
+        for name in ("secrets.yaml", "sub/secrets.yaml", "d/secrets.yaml", "pk/secrets.yaml", "linked/secrets.yaml"):
+            self.write(name, "PRIVATE-NAME: PRIVATE-VALUE\n")
+        (self.root / "link.yaml").symlink_to(self.root / "secrets.yaml")
+        (self.root / "linkdir").symlink_to(self.root / "linked")
+        self.write("configuration.yaml",
+                   "homeassistant:\n  packages: !include_dir_named pk\n"
+                   "a: !include secrets.yaml\nb: !include sub/secrets.yaml\nc: !include link.yaml\n"
+                   "d: !include_dir_merge_named d\ne: !include linkdir/secrets.yaml\nf: !include_dir_list linkdir\n"
+                   "g: !include x.yaml\nk: !secret PRIVATE-NAME\n"
+                   "lovelace:\n  dashboards:\n    a-b: {filename: secrets.yaml}\n")
+        self.write("x.yaml", "y: !secret PRIVATE-OTHER\nz: !include secrets.yaml\n")
+        self.forbid_secrets()
+        with self.assertRaises(AssertionError):
+            (self.root / "secrets.yaml").read_text()
+        rows, result = self.scan()
+        self.assertEqual((rows["configuration.yaml"]["status"], rows["x.yaml"]["status"]), ("pass", "pass"))
+        self.assertEqual(result["secret_uses"], 2)
+        self.assertNotIn("PRIVATE", json.dumps(result))
+
     def test_reason_and_place_and_the_includes_are_still_followed(self) -> None:
-        self.write("configuration.yaml", "a: !include b.yaml\nkey: !secret PRIVATE-NAME\n")
-        self.write("b.yaml", "x: 1\ny: !env_var PRIVATE_UNSET\nz: [\n")
-        self.write("secrets.yaml", "other: PRIVATE-VALUE\n")
+        self.write("configuration.yaml", "a: !include b.yaml\nkey: !env_var PRIVATE_UNSET\n")
+        self.write("b.yaml", "x: 1\ny: !nope PRIVATE-VALUE\n")
         rows, result = self.scan()
         self.assertEqual(rows["configuration.yaml"], {"file": "configuration.yaml", "status": "fail",
-                                                      "reason": "secret_missing", "line": 2, "column": 6})
-        self.assertEqual(rows["b.yaml"]["status"], "fail")
+                                                      "reason": "env_missing", "line": 2, "column": 6})
+        self.assertEqual((rows["b.yaml"]["reason"], rows["b.yaml"]["line"]), ("unknown_tag", 2))
         self.assertNotIn("PRIVATE", json.dumps(result))
         self.assertNotIn("list_incomplete", result)
+        self.assertNotIn("secret_uses", result)
 
-    def test_a_broken_secrets_file_is_one_error_however_often_it_is_used(self) -> None:
-        for content, reason in (("token: PRIVATE-VALUE\nbad: [\n", "secrets_invalid"), ("- PRIVATE-VALUE\n", "secrets_invalid"),
-                                ("token: !!int PRIVATE-VALUE\n", "secrets_invalid"), ("", "secrets_invalid")):
-            self.write("configuration.yaml", "a: !secret token\nb: !include_dir_list d\n")
-            for index in range(5):
-                self.write(f"d/{index}.yaml", "k: !secret token\n")
-            self.write("secrets.yaml", content)
-            with self.assertNoLogs(level=logging.DEBUG):
-                rows, result = self.scan()
-            self.assertEqual([name for name, row in rows.items() if row["status"] == "fail"], ["secrets.yaml"], content[:8])
-            self.assertEqual(rows["secrets.yaml"]["reason"], reason)
-            self.assertNotIn("PRIVATE", json.dumps(result))
-            self.assertEqual(sum(1 for row in result["files"] if row["file"] == "secrets.yaml"), 1)
-
-    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
-    def test_an_unreadable_secrets_file_is_an_error_and_a_linked_one_a_warning(self) -> None:
-        self.write("configuration.yaml", "a: !secret token\nb: !secret token\n")
-        self.write("secrets.yaml", "token: 1\n")
-        os.chmod(self.root / "secrets.yaml", 0)
+    def test_wrong_types_where_home_assistant_needs_a_mapping(self) -> None:
+        self.write("configuration.yaml", "homeassistant:\n  packages: !include_dir_named pk\n")
+        self.write("pk/listed.yaml", "- a\n")
+        self.write("pk/scalar.yaml", "script: 5\n")
+        self.write("pk/fine.yaml", "script: {}\nautomation: []\nsun:\n")
+        self.write("pk/secret.yaml", "script: !secret x\n")
+        self.write("pk/empty.yaml", "")
         rows, _ = self.scan()
-        os.chmod(self.root / "secrets.yaml", 0o600)
-        self.assertEqual((rows["secrets.yaml"]["status"], rows["secrets.yaml"]["reason"]), ("fail", "secrets_unreadable"))
-        self.assertEqual(rows["configuration.yaml"]["status"], "pass")
-        (self.root / "secrets.yaml").rename(self.root / "kept")
-        (self.root / "secrets.yaml").symlink_to(self.root / "kept")
-        rows, result = self.scan()
-        self.assertEqual((rows["secrets.yaml"]["status"], rows["secrets.yaml"]["reason"]), ("skipped", "unreadable_or_symlink"))
-        self.assertEqual(rows["configuration.yaml"]["status"], "pass")
-        self.assertEqual(result["not_covered"]["files"], 1)
-
-    def test_secrets_are_read_once_per_folder(self) -> None:
-        self.write("configuration.yaml", "a: !include_dir_list d\n")
-        self.write("secrets.yaml", "up: 1\n")
-        self.write("d/secrets.yaml", "own: 1\n")
-        for index in range(30):
-            self.write(f"d/{index}.yaml", "a: !secret own\nb: !secret up\nc: !secret up\n")
-        real, read = MODULE._ConfigTree.read, []
-        with mock.patch.object(MODULE._ConfigTree, "read", lambda tree, rel: read.append(rel) or real(tree, rel)):
-            rows, _ = self.scan()
-        self.assertEqual({row["status"] for name, row in rows.items() if name != "secrets.yaml"}, {"pass"})
-        self.assertEqual(sorted(rel for rel in read if rel.endswith("secrets.yaml")), ["d/secrets.yaml", "secrets.yaml"])
+        self.assertEqual({name: row.get("reason") for name, row in rows.items() if row["status"] == "fail"},
+                         {"pk/listed.yaml": "bad_package", "pk/scalar.yaml": "bad_package"})
+        self.write("configuration.yaml", "a: !include b.yaml\n")
+        self.write("b.yaml", "- 1\n")
+        rows, _ = self.scan()
+        self.assertEqual((rows["configuration.yaml"]["status"], rows["b.yaml"]["status"]), ("pass", "pass"))
+        self.write("configuration.yaml", "!include b.yaml\n")
+        rows, _ = self.scan()
+        self.assertEqual((rows["b.yaml"]["status"], rows["b.yaml"]["reason"]), ("fail", "not_a_mapping"))
+        self.write("configuration.yaml", "a: 1\nhomeassistant:\n  packages: [x]\n")
+        rows, _ = self.scan()
+        self.assertEqual((rows["configuration.yaml"]["reason"], rows["configuration.yaml"]["line"]), ("not_a_mapping", 3))
 
     def test_yaml_dashboards_are_loaded_by_home_assistant_too(self) -> None:
         self.write("configuration.yaml", "lovelace:\n  mode: yaml\n")
-        self.write("ui-lovelace.yaml", "views: !secret nope\n")
+        self.write("ui-lovelace.yaml", "views: !nope x\n")
         rows, _ = self.scan()
-        self.assertEqual(rows["ui-lovelace.yaml"]["reason"], "secret_missing")
+        self.assertEqual(rows["ui-lovelace.yaml"]["reason"], "unknown_tag")
 
     def test_pasted_yaml_stays_syntax_only_and_pairs_take_any_key(self) -> None:
         for source in ("a: !lambda x\n", "a: !secret nope\n", "a: 2024-13-45\n", "a: !!pairs [{[1, 2]: 3}]\n",

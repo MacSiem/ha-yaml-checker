@@ -15,14 +15,14 @@
           "show_panel": "Show sidebar panel",
           "allow_user_paste_check": "Allow non-administrators to check pasted YAML",
           "daily_scan": "Scan configuration files daily",
-          "notify_errors": "Notify me about new YAML syntax errors",
+          "notify_errors": "Notify me about new YAML errors",
           "notify_services": "Also send to these notify services (phones)",
           "send_test_notification": "Send a test notification after saving"
         },
         "data_description": {
           "allow_user_paste_check": "Only pasted text is checked. File scans and the panel remain administrator-only.",
           "daily_scan": "Runs the read-only file scan once a day at 03:17 local time. Off by default.",
-          "notify_errors": "After a scan finds a syntax error in a file that had none before, one Home Assistant notification says how many files have an error; administrators see which ones in YAML Checker. It disappears by itself when the errors are gone. On by default.",
+          "notify_errors": "After a scan finds an error in a file that had none before, one Home Assistant notification says how many files have an error; administrators see which ones in YAML Checker. It disappears by itself when the errors are gone. On by default.",
           "notify_services": "Optional. If a service fails, the message is tried again after another 5, 15 and 60 minutes, then once the service is back or there is a new error. A service that is not available gets it when it is back. A phone added while errors last gets a message at the next new error.",
           "send_test_notification": "Sends one test message to Home Assistant notifications and to the services chosen above."
         }
@@ -57,8 +57,8 @@
   },
   "issues": {
     "yaml_syntax_error": {
-      "title": "YAML syntax error",
-      "description": "The last file scan found a YAML syntax error or something else Home Assistant cannot load, for example a missing space after a colon, wrong indentation, a quote that is not closed or a `!secret` that is not in secrets.yaml. Home Assistant may not load that file at the next restart or reload.\n\nWhat to do: open YAML Checker → **Files** to see the file and line, correct it, save it and scan again (the **Check** button or the **Scan System** button in the card). This repair disappears by itself when a scan finds no syntax errors."
+      "title": "YAML load error",
+      "description": "The last file scan found YAML that Home Assistant cannot load, for example a syntax error (a quote that is not closed, wrong indentation), an unknown tag, a variable that is not set, a wrong `<<` merge or a list where `name: value` pairs are needed. Home Assistant may not start or load that file at the next restart or reload.\n\nWhat to do: open YAML Checker → **Files** to see the file, the line and the reason, correct it, save it and scan again (the **Check** button or the **Scan System** button in the card). This repair disappears by itself when a scan finds no errors."
     },
     "config_unreadable": {
       "title": "Cannot read configuration.yaml",
@@ -72,7 +72,7 @@
   "services": {
     "scan": {
       "name": "Scan configuration files",
-      "description": "Runs the read-only YAML syntax scan (administrators only). It starts at configuration.yaml and follows !include and !include_dir_* (packages included) inside the configuration folder, and returns how many files were checked and not covered, error and warning counts, and file and line locations. It also reports what Home Assistant's YAML loader would refuse, such as a missing !secret. From secrets.yaml it uses only the names; no values or file contents are returned.",
+      "description": "Runs the read-only YAML syntax scan (administrators only). It starts at configuration.yaml and follows !include and !include_dir_* (packages included) inside the configuration folder, and returns how many files were checked and not covered, error and warning counts, and file and line locations. Never opens secrets.yaml and never returns file contents.",
       "fields": {
         "max_issues": {
           "name": "Maximum issues",

@@ -15,14 +15,14 @@
           "show_panel": "Pokaż panel boczny",
           "allow_user_paste_check": "Pozwól użytkownikom bez uprawnień administratora sprawdzać wklejony YAML",
           "daily_scan": "Skanuj pliki konfiguracji codziennie",
-          "notify_errors": "Powiadamiaj o nowych błędach składni YAML",
+          "notify_errors": "Powiadamiaj o nowych błędach YAML",
           "notify_services": "Wysyłaj też do tych usług powiadomień (telefony)",
           "send_test_notification": "Wyślij powiadomienie testowe po zapisaniu"
         },
         "data_description": {
           "allow_user_paste_check": "Sprawdzany jest tylko wklejony tekst. Skan plików i panel pozostają dostępne administratorom.",
           "daily_scan": "Uruchamia skan plików tylko do odczytu raz dziennie o 03:17 czasu lokalnego. Domyślnie wyłączone.",
-          "notify_errors": "Gdy skan znajdzie błąd składni w pliku, który wcześniej go nie miał, jedno powiadomienie Home Assistant poda liczbę plików z błędem; które to pliki, administrator zobaczy w YAML Checker. Zniknie samo, gdy błędów już nie będzie. Domyślnie włączone.",
+          "notify_errors": "Gdy skan znajdzie błąd w pliku, który wcześniej go nie miał, jedno powiadomienie Home Assistant poda liczbę plików z błędem; które to pliki, administrator zobaczy w YAML Checker. Zniknie samo, gdy błędów już nie będzie. Domyślnie włączone.",
           "notify_services": "Opcjonalne. Gdy usługa zwróci błąd, wiadomość jest ponawiana po kolejnych 5, 15 i 60 minutach, a potem dopiero, gdy usługa zniknie i wróci albo pojawi się nowy błąd. Niedostępna usługa dostanie ją, gdy wróci. Telefon dodany, gdy błędy już trwają, dostanie wiadomość przy następnym nowym błędzie.",
           "send_test_notification": "Wysyła jedną wiadomość testową do powiadomień Home Assistant i do usług wybranych powyżej."
         }
@@ -57,8 +57,8 @@
   },
   "issues": {
     "yaml_syntax_error": {
-      "title": "Błąd składni YAML",
-      "description": "Ostatni skan plików znalazł błąd składni YAML albo coś innego, czego Home Assistant nie wczyta, na przykład brak spacji po dwukropku, złe wcięcie, niezamknięty cudzysłów albo `!secret`, którego nie ma w secrets.yaml. Home Assistant może nie wczytać tego pliku przy następnym uruchomieniu albo przeładowaniu.\n\nCo zrobić: otwórz YAML Checker → **Pliki**, żeby zobaczyć plik i wiersz, popraw go, zapisz i uruchom skan ponownie (przycisk **Sprawdź** albo **Skanuj system** w karcie). Ta naprawa zniknie sama, gdy skan nie znajdzie błędów składni."
+      "title": "Błąd wczytywania YAML",
+      "description": "Ostatni skan plików znalazł YAML, którego Home Assistant nie wczyta, na przykład błąd składni (niezamknięty cudzysłów, złe wcięcie), nieznany znacznik, nieustawioną zmienną, złe scalenie `<<` albo listę tam, gdzie potrzebne są pary `nazwa: wartość`. Home Assistant może nie uruchomić się albo nie wczytać tego pliku przy następnym uruchomieniu albo przeładowaniu.\n\nCo zrobić: otwórz YAML Checker → **Pliki**, żeby zobaczyć plik, wiersz i powód, popraw go, zapisz i uruchom skan ponownie (przycisk **Sprawdź** albo **Skanuj system** w karcie). Ta naprawa zniknie sama, gdy skan nie znajdzie błędów."
     },
     "config_unreadable": {
       "title": "Nieczytelny configuration.yaml",
@@ -72,7 +72,7 @@
   "services": {
     "scan": {
       "name": "Skanuj pliki konfiguracji",
-      "description": "Uruchamia skan składni YAML tylko do odczytu (tylko administratorzy). Zaczyna od configuration.yaml i podąża za !include oraz !include_dir_* (także pakiety) wewnątrz katalogu konfiguracji; zwraca liczbę sprawdzonych i nieobjętych plików, liczbę błędów i ostrzeżeń oraz pliki i numery linii. Zgłasza też to, czego nie wczyta Home Assistant, np. brakujący !secret. Z secrets.yaml bierze tylko nazwy; nie zwraca wartości ani zawartości plików.",
+      "description": "Uruchamia skan składni YAML tylko do odczytu (tylko administratorzy). Zaczyna od configuration.yaml i podąża za !include oraz !include_dir_* (także pakiety) wewnątrz katalogu konfiguracji; zwraca liczbę sprawdzonych i nieobjętych plików, liczbę błędów i ostrzeżeń oraz pliki i numery linii. Nigdy nie otwiera secrets.yaml i nie zwraca zawartości plików.",
       "fields": {
         "max_issues": {
           "name": "Maksymalna liczba problemów",

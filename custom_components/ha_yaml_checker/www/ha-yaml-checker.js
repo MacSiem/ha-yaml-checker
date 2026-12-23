@@ -372,7 +372,7 @@ function createExportDialog(options) {
 }
 // END HA TOOLS EXPORT V3
 
-// BEGIN HA YAML REPORTS V1 source-sha256=02d7608da7d9be97156ac16a9d9cb6eefc9c543121ce161e0170abb3b84d787b
+// BEGIN HA YAML REPORTS V1 source-sha256=14db561d14ed7e076b699a6b989a71a8554802a9bc7ae7e12ce229752e6c30a7
 // Reviewed YAML Checker report policy. No raw objects, arbitrary strings or recursive redaction.
 function csvCell(value) {
   let text = typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
@@ -388,7 +388,7 @@ function createYamlReports({now = () => Date.now(), monotonic = () => performanc
       en:'Automation references and state snapshot only; script configuration unsupported; unnamed entities capped at 50. No IDs, aliases, names or configuration.',
       pl:'Tylko odwołania automatyzacji i migawka stanów; konfiguracja skryptów nieobsługiwana; encje bez nazw ograniczone do 50. Bez ID, aliasów, nazw i konfiguracji.'},
     files: {method:'explicit registry/log counts and ha_yaml_checker/scan_files',source:'ha_registry_and_top_level_syntax',metrics:['files','checks','errors','skipped','notChecked','entities','devices','areas','logErrors','logWarnings','components'],
-      en:'YAML syntax of the files reached from configuration.yaml through includes (top-level files only with a 5.3 integration); secret values are never included; registry/log counts may be unavailable. fileSlot follows the 1-based file list shown by the checker; locations cover observed diagnostics only, capped at 500. No file paths, log content, HA address or configuration.',
+      en:'YAML syntax of the files reached from configuration.yaml through includes (top-level files only with a 5.3 integration); secrets are not read; registry/log counts may be unavailable. fileSlot follows the 1-based file list shown by the checker; locations cover observed diagnostics only, capped at 500. No file paths, log content, HA address or configuration.',
       pl:'Składnia YAML plików osiągalnych z configuration.yaml przez dołączenia (z integracją 5.3 tylko pliki główne); sekrety nie są czytane; liczniki rejestrów/logów mogą być niedostępne. fileSlot to pozycja od 1 na liście plików karty; lokalizacje obejmują tylko zaobserwowane diagnozy, limit 500. Bez ścieżek, treści logów, adresu HA i konfiguracji.'},
     paste: {method:'explicit local heuristics and ha_yaml_checker/check_syntax',source:'local_heuristics_and_optional_ha_syntax',metrics:['checks','lines','errors','warnings','hints','syntaxErrors','skipped','notChecked'],
       en:'Local heuristic counts (errors/warnings/hints, counted as the card shows them) plus optional HA syntax parser (syntaxErrors is the first parser diagnostic); no schema/integration validation or included files. Available line/column numbers cover observed diagnostics only, capped at 500. No pasted YAML or diagnostic messages.',
@@ -1594,6 +1594,7 @@ function ycSummaryData(hass) {
     topOnly: ycCountValue(files?.attributes?.files_not_covered) === null && !(index.warnings && !index.files)
       && !ycBothCountsOff(hass, index),
     bothOff: ycBothCountsOff(hass, index),
+    secretUses: ycCountValue(files?.attributes?.secret_uses) || 0,
     problem: problem === 'on' ? true : problem === 'off' ? false : null,
     checked: index.lastChecked ? ycIsoTime(states[index.lastChecked]?.state) : null };
 }
@@ -2482,12 +2483,23 @@ function ycLastScanText(hass) {
   if (summary.state === 'idle' && !summary.parts.length) return '';
   return [summary.value, summary.secondary].filter(Boolean).join(' · ');
 }
+// The scan never opens secrets.yaml, so "No errors" says nothing about whether
+// the secrets exist. A count only; no colour and no other verdict for it.
+function ycSecretsNote(uses, pl) {
+  if (!(uses > 0)) return '';
+  return pl ? `Nie sprawdzono, czy sekrety istnieją (użycia !secret: ${uses}): skan nie otwiera secrets.yaml. Sprawdzi to kontrola konfiguracji Home Assistant: Narzędzia deweloperskie → YAML → Sprawdź konfigurację.`
+    : `Not checked: whether your secrets exist (!secret uses: ${uses}), because the scan never opens secrets.yaml. Home Assistant's configuration check does that: Developer tools → YAML → Check configuration.`;
+}
+function ycSecretsLine(hass, language) {
+  const note = ycSecretsNote(ycSummaryData(hass).secretUses, language === 'pl');
+  return note ? `<div data-yc-secrets>${_esc(note)}</div>` : '';
+}
 function ycLastScanLine(hass, language) {
   const text = ycLastScanText(hass);
   if (!text) return '';
   const label = language === 'pl' ? 'Ostatni skan plików' : 'Last file scan';
   const state = ycSummary(hass).state;
-  return `<div class="yc-last-scan" data-yc-last-scan data-state="${state}" role="status" style="margin:10px 20px 4px;font-size:13px;line-height:1.5;color:var(--secondary-text-color,#64748b);overflow-wrap:anywhere"><strong style="font-weight:600;color:var(--primary-text-color,inherit)">${label}:</strong> <span data-yc-last-scan-text>${_esc(text)}</span></div>`;
+  return `<div class="yc-last-scan" data-yc-last-scan data-state="${state}" role="status" style="margin:10px 20px 4px;font-size:13px;line-height:1.5;color:var(--secondary-text-color,#64748b);overflow-wrap:anywhere"><strong style="font-weight:600;color:var(--primary-text-color,inherit)">${label}:</strong> <span data-yc-last-scan-text>${_esc(text)}</span>${ycSecretsLine(hass, language)}</div>`;
 }
 
 // Above the tabs of the full card: why the integration gives nothing, an entity
@@ -2655,7 +2667,7 @@ class HAYamlChecker extends HTMLElement {
         tag: typeof item.tag === 'string' ? item.tag.slice(0, 40) : '', target: typeof item.target === 'string' ? item.target : null }));
     const checked = files.filter(row => row.status === 'pass' || row.status === 'fail').length;
     const notCovered = count(result.not_covered?.files);
-    return { graph: true, listIncomplete: result.list_incomplete === true, files, includeProblems: problems, includeNotes: notes,
+    return { graph: true, secretUses: count(result.secret_uses) || 0, listIncomplete: result.list_incomplete === true, files, includeProblems: problems, includeNotes: notes,
       includeProblemsTotal: Math.max(problems.length, result.include_problems?.length || 0), includeNotesTotal: Math.max(notes.length, result.include_notes?.length || 0), checkedFiles: checked, filesNotCovered: notCovered,
       outsideGraph: count(result.not_covered?.outside_include_graph), includeReferences: count(result.not_covered?.include_references) };
   }
@@ -3008,6 +3020,8 @@ class HAYamlChecker extends HTMLElement {
     if (!node) { this._render(); return; }
     const state = ycSummary(this._hass).state;
     if (node.dataset.state !== state) node.dataset.state = state;
+    const secrets = ycSecretsNote(ycSummaryData(this._hass).secretUses, this._lang === 'pl');
+    if (secrets !== (node.querySelector('[data-yc-secrets]')?.textContent || '')) { this._render(); return; }
     const span = node.querySelector('[data-yc-last-scan-text]');
     if (span && span.textContent !== text) span.textContent = text;
   }
@@ -3386,8 +3400,8 @@ class HAYamlChecker extends HTMLElement {
     const hass = this._hass;
     if (this._smallScanBusy || hass?.user?.is_admin !== true || !hass.services?.[YC_DOMAIN]?.scan) return;
     const question = this._lang === 'pl'
-      ? 'Sprawdzić teraz składnię plików konfiguracji? Skan tylko czyta pliki (wartości z secrets.yaml nigdzie nie pokazuje) i aktualizuje sensory YAML Checker.'
-      : 'Check the configuration file syntax now? The scan only reads the files (values from secrets.yaml are never shown) and updates the YAML Checker sensors.';
+      ? 'Sprawdzić teraz składnię plików konfiguracji? Skan tylko czyta pliki (bez secrets.yaml) i aktualizuje sensory YAML Checker.'
+      : 'Check the configuration file syntax now? The scan only reads the files (never secrets.yaml) and updates the YAML Checker sensors.';
     if (!this.ownerDocument.defaultView.confirm(question)) return;
     const epoch = this._requestEpoch;
     this._smallScanBusy = true;
@@ -4747,6 +4761,7 @@ ${_RESPONSIVE_CONTROL_CSS}
         ${r.logWarnings > 0 ? `<div class="note-box">⚠️ ${this._t.logWarnings}: ${this._esc(r.logWarnings)}</div>` : ''}
       ` : ''}
       <div class="file-list-header" style="margin-top:12px;">${r.graph ? (this._lang === 'pl' ? 'Pliki konfiguracji — składnia YAML od configuration.yaml przez !include' : 'Config files — YAML syntax from configuration.yaml through !include') : r.fileSyntaxAvailable ? (this._lang === 'pl' ? 'Pliki konfiguracji — składnia YAML najwyższego poziomu' : 'Config files — top-level YAML syntax') : this._t.configFilesNote}</div>
+      ${r.secretUses > 0 ? `<div class="note-box" data-secrets-unchecked role="status">ℹ️ ${this._esc(ycSecretsNote(r.secretUses, this._lang === 'pl'))}</div>` : ''}
       ${r.graph ? this._renderGraphFiles(r) : `<div class="file-list">
         ${r.files.map(f => this._renderFileRow(f)).join('')}
       </div>`}
@@ -4827,7 +4842,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           : `${outside} YAML ${outside === 1 ? 'file' : 'files'} in the configuration folder ${outside === 1 ? 'is' : 'are'} not included from configuration.yaml. HA does not load ${outside === 1 ? 'it' : 'them'}, so ${outside === 1 ? 'it is' : 'they are'} not part of the configuration or of this result (for example add-on configs or copies).`] : []),
         pl ? 'Śledzone: !include, !include_dir_named, !include_dir_list, !include_dir_merge_named, !include_dir_merge_list i pulpity w trybie YAML; tylko wewnątrz katalogu konfiguracji, bez dowiązań symbolicznych.'
           : 'Followed: !include, !include_dir_named, !include_dir_list, !include_dir_merge_named, !include_dir_merge_list and YAML-mode dashboards; only inside the configuration folder, never through symbolic links.',
-        pl ? 'Z secrets.yaml skan bierze tylko nazwy, żeby wykryć brakujący !secret; wartości nigdzie nie pokazuje.' : 'From secrets.yaml the scan uses only the names, to find a missing !secret; values are never shown.',
+        pl ? 'secrets.yaml nigdy nie jest czytany; !secret nie jest rozwijany.' : 'secrets.yaml is never read; !secret is not resolved.',
         configCheck];
     } else {
       const n = r.includeReferences;
@@ -4862,16 +4877,15 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   _fileStatusReason(file) {
     const reasons = {
-      secret_file: ['Wartości sekretów nie są pokazywane', 'Secret values are never shown'],
-      secret_missing: ['Brak tej nazwy z !secret w secrets.yaml', 'This !secret name is not in secrets.yaml'],
+      secret_file: ['Plik sekretów nie jest czytany', 'Secrets file is never read'],
       env_missing: ['Zmienna z !env_var nie jest ustawiona i nie ma wartości domyślnej', 'The !env_var variable is not set and has no default'],
       unknown_tag: ['Nieznany znacznik YAML', 'Unknown YAML tag'],
       bad_merge: ['Po << musi być mapa albo lista map', '<< needs a mapping or a list of mappings'],
       bad_value: ['Nie da się odczytać wartości (np. nieistniejąca data)', 'A value cannot be read (for example an impossible date)'],
       recursive_anchor: ['Kotwica zawiera samą siebie', 'An anchor contains itself'],
       include_without_name: ['Znacznik !include bez nazwy pliku', 'Include tag without a file name'],
-      secrets_invalid: ['Błąd w secrets.yaml — Home Assistant nie odczyta z niego sekretów', 'Error in secrets.yaml — Home Assistant cannot read secrets from it'],
-      secrets_unreadable: ['Nie można odczytać secrets.yaml', 'secrets.yaml cannot be read'],
+      not_a_mapping: ['Potrzebne są pary „nazwa: wartość”, a nie lista ani pojedyncza wartość', 'name: value pairs are needed here, not a list or a single value'],
+      bad_package: ['Home Assistant nie użyje tego pakietu: zły typ', 'Home Assistant cannot use this package: wrong type'],
       missing: ['Brak pliku', 'File is missing'],
       unreadable_or_symlink: ['Plik niedostępny lub dowiązanie symboliczne', 'Unreadable file or symbolic link'],
       not_regular_file: ['To nie jest zwykły plik', 'Not a regular file'],

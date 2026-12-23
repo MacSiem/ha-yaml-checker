@@ -61,7 +61,7 @@ class ScanRobustness(unittest.TestCase):
     def test_one_pass_per_file(self) -> None:
         self.write("configuration.yaml", "homeassistant:\n  packages: !include_dir_named packages\n")
         for index in range(20):
-            self.write(f"packages/p{index}.yaml", "a: 1\n")
+            self.write(f"packages/p{index}.yaml", "a: []\n")
         real, parsed = MODULE.yaml.parse, []
         with mock.patch.object(MODULE.yaml, "parse", lambda source, *args: parsed.append(1) or real(source, *args)), \
                 mock.patch.object(MODULE.yaml, "compose", side_effect=AssertionError("no dashboards to look for")):
