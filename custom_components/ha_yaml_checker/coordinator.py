@@ -59,6 +59,9 @@ _REASON_MESSAGES = {
     "not_a_mapping": "Home Assistant needs name: value pairs here",
     "bad_package": "Home Assistant cannot use this package: wrong type",
     "bad_package_name": "Invalid package name: use a-z, 0-9 and single _ between them",
+    "secret_alias": "secrets.yaml under another name; it was not opened",
+    "template": "lovelace_gen template; it was not checked",
+    "include_arguments": "Include with arguments that could not be followed",
 }
 _is_warning = is_warning
 

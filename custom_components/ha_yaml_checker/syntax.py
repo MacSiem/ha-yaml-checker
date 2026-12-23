@@ -38,6 +38,8 @@ INCLUDE_TAG = re.compile(r"!include(?:_dir_(?:list|named|merge_list|merge_named)
 C_LOADER = getattr(yaml, "CSafeLoader", None)
 # What the Python scanner raises besides YAMLError for impossible input.
 PARSER_ERRORS = (yaml.YAMLError, ValueError, OverflowError, RecursionError)
+# Entries looked at when a hard-linked file makes every secrets.yaml be searched for.
+MAX_SECRET_SEARCH = 20_000
 # libyaml composes nodes recursively in C; deeper files are not composed.
 MAX_C_COMPOSE_DEPTH = 100
 # Merge keys can multiply a mapping; no real file comes near this.
@@ -165,6 +167,7 @@ class _ConfigTree:
         self.fd = os.open(self.lexical, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         self.bytes_read = 0
         self._ha_files: dict[str, list[str]] = {}
+        self._all_secrets: set[tuple] | None = None
 
     def close(self) -> None:
         os.close(self.fd)
@@ -210,20 +213,54 @@ class _ConfigTree:
     def open_dir(self, rel: str) -> int:
         return self._open_dir([part for part in rel.split("/") if part])
 
-    def _is_secrets(self, parts: list[str], info: os.stat_result) -> bool:
-        """True when a file is secrets.yaml of its folder or of one above, by any name.
+    @staticmethod
+    def _identity(info: os.stat_result) -> tuple | None:
+        """What tells that two names are one file; None when the file system cannot say.
 
-        A file system that ignores case (Secrets.yaml) and a hard link both
-        lead to it. Only its identity is asked for.
+        A network share may give every file inode 0, or one number to several,
+        so size and modification time have to match as well.
         """
+        return None if not info.st_ino else (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+    def _secrets_anywhere(self) -> set[tuple]:
+        """Identities of every secrets.yaml in the folder; links are not followed."""
+        if self._all_secrets is None:
+            self._all_secrets = set()
+            folders, seen = [self.lexical], 0
+            while folders and seen < MAX_SECRET_SEARCH:
+                try:
+                    with os.scandir(folders.pop()) as entries:
+                        for entry in entries:
+                            seen += 1
+                            if entry.is_dir(follow_symlinks=False):
+                                folders.append(entry.path)
+                            elif entry.name.lower() == SECRET_FILE and entry.is_file(follow_symlinks=False):
+                                identity = self._identity(os.stat(entry.path, follow_symlinks=False))
+                                if identity is not None:
+                                    self._all_secrets.add(identity)
+                except OSError:
+                    continue
+        return self._all_secrets
+
+    def _is_secrets(self, parts: list[str], info: os.stat_result) -> bool:
+        """True when a file is a secrets.yaml under another name.
+
+        A file system that ignores case (Secrets.yaml) leads to the one of its
+        folder or of one above, a hard link to any of them. Only identities are
+        asked for.
+        """
+        identity = self._identity(info)
+        if identity is None:
+            return False
         for depth in range(len(parts)):
             try:
                 secret = os.stat(os.path.join(self.lexical, *parts[:depth], SECRET_FILE))
             except OSError:
                 continue
-            if (secret.st_dev, secret.st_ino) == (info.st_dev, info.st_ino):
+            if self._identity(secret) == identity:
                 return True
-        return False
+        # Only a file with a second name can be a hard link to one elsewhere.
+        return info.st_nlink > 1 and identity in self._secrets_anywhere()
 
     def read(self, rel: str) -> tuple[bytes | None, str | None]:
         """(content, None) or (None, reason). Reasons are fixed codes."""
@@ -243,7 +280,7 @@ class _ConfigTree:
                 pass  # the open below says why
             else:
                 if self._is_secrets(parts, found):
-                    return None, "secret_file"
+                    return None, "secret_alias"
             fd = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK, dir_fd=dir_fd)
         except FileNotFoundError:
             return None, "missing"
@@ -257,7 +294,7 @@ class _ConfigTree:
                 if not stat.S_ISREG(info.st_mode):
                     return None, "not_regular_file"
                 if self._is_secrets(parts, info):
-                    return None, "secret_file"  # swapped in since the check above
+                    return None, "secret_alias"  # swapped in since the check above
                 if info.st_size > MAX_FILE_BYTES:
                     return None, "too_large"
                 if self.bytes_read + info.st_size > MAX_TOTAL_BYTES:
@@ -407,9 +444,24 @@ class _References:
         self.checks: list[tuple[str, str, Any]] = []
         self.construct = False
         self.secrets = 0  # !secret uses: whether they exist is not checked
+        # Includes an add-on's !include takes arguments for: the file name is
+        # the first item; where it cannot be told, the include is not followed.
+        self.unfollowed: list[dict[str, Any]] = []
+        self.arguments: dict[str, Any] | None = None
         self.depth = self.max_depth = 0
 
+    def _first_argument(self, event) -> None:
+        where, self.arguments = self.arguments, None
+        value = getattr(event, "value", None)
+        if isinstance(event, yaml.ScalarEvent) and event.tag in (None, "!", _YAML_TAG + "str") \
+                and value.strip() and _usable_path(value):
+            self.refs.append({**where, "value": value.strip()})
+        else:
+            self.unfollowed.append(where)
+
     def __call__(self, event) -> None:
+        if self.arguments is not None:
+            self._first_argument(event)
         if isinstance(event, yaml.CollectionStartEvent):
             self.depth += 1
             self.max_depth = max(self.max_depth, self.depth)
@@ -439,6 +491,11 @@ class _References:
             self.refs.append({**where, "value": value.strip()})
         elif scalar and value:
             self.bad.append(where)
+        elif not scalar and _include_replaced(tag):
+            if tag == "!include" and isinstance(event, yaml.SequenceStartEvent):
+                self.arguments = where
+            else:
+                self.unfollowed.append(where)
 
 
 def _refused_plain(value: str) -> bool:
@@ -529,6 +586,11 @@ def _include_replaced(tag: str) -> bool:
             if constructor is not None and not str(getattr(constructor, "__module__", "")).startswith(("annotatedyaml", "homeassistant.")):
                 return True
     return False
+
+
+def _is_template(source: str) -> bool:
+    """True for a lovelace_gen template: Jinja that is YAML only once the add-on has rendered it."""
+    return source[:14].lower() == "# lovelace_gen" and _include_replaced("!include")
 
 
 def _builder(base):
@@ -901,8 +963,6 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
             problem(origin, "scan_limit", rel)
             return
         raw, reason = tree.read(rel)
-        if reason == "secret_file":
-            return  # secrets.yaml under another name: not opened either
         if reason in ("missing", "unreadable_or_symlink", "outside_config") and origin is not None:
             problem(origin, reason, rel)
             return
@@ -917,6 +977,10 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
             source = raw.decode("utf-8-sig")
         except UnicodeDecodeError:
             row["reason"] = "invalid_encoding"
+            unlisted = unlisted or _may_refer(rel, raw)
+            return
+        if _is_template(source):
+            row["reason"] = "template"
             unlisted = unlisted or _may_refer(rel, raw)
             return
         found = _References()
@@ -941,6 +1005,8 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
             refs += _lovelace_files(source, found.max_depth)
         for item in bad:
             problem({"file": rel, **item}, "invalid_include")
+        for item in found.unfollowed:
+            problem({"file": rel, **item}, "include_arguments")
         chain.append(rel)
         try:
             for ref in refs:
@@ -989,7 +1055,7 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
 
 
 # Problems behind which there may be files nobody listed.
-_HIDING_REASONS = ("read_error", "unreadable_or_symlink", "outside_config", "too_deep", "scan_limit")
+_HIDING_REASONS = ("include_arguments", "read_error", "unreadable_or_symlink", "outside_config", "too_deep", "scan_limit")
 
 
 def _may_refer(rel: str, raw: bytes) -> bool:

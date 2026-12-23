@@ -2489,11 +2489,16 @@ function ycLastScanText(hass) {
 }
 // The scan never opens secrets.yaml, so "No errors" says nothing about whether
 // the secrets exist. A count only; no colour and no other verdict for it.
+// Newer Home Assistant has no Developer tools panel: its page is Settings → Tools.
+// Household members have neither panel, so they read both names.
+function ycToolsMenu(hass, pl) {
+  const older = pl ? 'Narzędzia deweloperskie' : 'Developer tools', newer = pl ? 'Ustawienia → Narzędzia' : 'Settings → Tools';
+  if (!hass?.panels || hass.panels['developer-tools']) return older;
+  return hass.user?.is_admin === false ? `${newer} (${pl ? 'starszy HA' : 'older HA'}: ${older})` : newer;
+}
 function ycSecretsNote(uses, pl, hass) {
   if (!(uses > 0)) return '';
-  // Newer Home Assistant has no Developer tools panel: its page is Settings → Tools.
-  const moved = !!hass?.panels && !hass.panels['developer-tools'];
-  const menu = pl ? (moved ? 'Ustawienia → Narzędzia' : 'Narzędzia deweloperskie') : (moved ? 'Settings → Tools' : 'Developer tools');
+  const menu = ycToolsMenu(hass, pl);
   const check = hass?.user?.is_admin === false
     ? (pl ? 'Może to sprawdzić administrator.' : 'An administrator can check it.')
     : (pl ? `Sprawdź: ${menu} → YAML → Sprawdź konfigurację.` : `Check: ${menu} → YAML → Check configuration.`);
@@ -2927,7 +2932,7 @@ class HAYamlChecker extends HTMLElement {
     };
   }
   static get COMMON_ISSUES() { return this.commonIssues('en'); }
-  static commonIssues(lang = 'en') {
+  static commonIssues(lang = 'en', hass = null) {
     const t = (pl, en) => lang === 'pl' ? pl : en;
     return [
       { cat: t('Wcięcia', 'Indentation'), items: [
@@ -2954,8 +2959,8 @@ class HAYamlChecker extends HTMLElement {
         { title: t('Starsze opcje konfiguracji', 'Legacy configuration options'), desc: t('Obsługa opcji, np. entity_namespace, zależy od integracji i wersji. Użyj bieżącej dokumentacji i natywnego walidatora HA.', 'Support for options such as entity_namespace depends on the integration and version. Use current documentation and the native HA validator.'), severity: 'warning' },
       ]},
       { cat: t('Encje i szablony', 'Entities & templates'), items: [
-        { title: t('Odniesienie do nieistniejącej encji', 'Reference to a non-existent entity'), desc: t('Nieistniejące entity_id nie musi być błędem YAML, ale może uniemożliwić wykonanie akcji. Sprawdź identyfikator w Narzędziach deweloperskich › Stany.', 'A missing entity_id need not be a YAML error, but it may prevent an action from working. Check the identifier in Developer tools › States.'), severity: 'warning' },
-        { title: t('Zależności szablonu', 'Template dependencies'), desc: t('Wynik dla brakującej encji zależy od użytej funkcji. Testuj szablony w Narzędziach deweloperskich › Szablon; sprawdź również unknown i unavailable.', 'Results for a missing entity depend on the function used. Test templates in Developer tools › Template and account for unknown and unavailable.'), severity: 'info' },
+        { title: t('Odniesienie do nieistniejącej encji', 'Reference to a non-existent entity'), desc: t(`Nieistniejące entity_id nie musi być błędem YAML, ale może uniemożliwić wykonanie akcji. Sprawdź identyfikator: ${ycToolsMenu(hass, true)} › Stany.`, `A missing entity_id need not be a YAML error, but it may prevent an action from working. Check the identifier in ${ycToolsMenu(hass, false)} › States.`), severity: 'warning' },
+        { title: t('Zależności szablonu', 'Template dependencies'), desc: t(`Wynik dla brakującej encji zależy od użytej funkcji. Testuj szablony: ${ycToolsMenu(hass, true)} › Szablon; sprawdź również unknown i unavailable.`, `Results for a missing entity depend on the function used. Test templates in ${ycToolsMenu(hass, false)} › Template and account for unknown and unavailable.`), severity: 'info' },
       ]},
     ];
   }
@@ -3141,7 +3146,7 @@ class HAYamlChecker extends HTMLElement {
         entityCheckInfo: "Skanuje dostępne automatyzacje w poszukiwaniu referencji do nieistniejących encji. Konfiguracje skryptów nie są sprawdzane.",
         analyzingEntities: "Analizowanie encji…",
         clickToScanEntities: "Kliknij przycisk, aby przeskanować encje",
-        templateTesterInfo: "Sprawdza szablony Jinja2 przez API HA, tak jak Narzędzia deweloperskie › Szablon.",
+        templateTesterInfo: `Sprawdza szablony Jinja2 przez API HA, tak jak ${ycToolsMenu(this._hass, true)} › Szablon.`,
         jinja2Template: "Szablon Jinja2",
         executingTemplate: "Wykonywanie szablonu…",
         result: "Wynik",
@@ -3392,10 +3397,21 @@ class HAYamlChecker extends HTMLElement {
     const open = host.querySelector('[data-hat-open]');
     const gesture = which => YC_LAYOUT_API.tapAction(this._layout, which).kind !== 'none' ? () => this._smallGesture(which) : undefined;
     this._unbindSmall = open ? YC_LAYOUT_API.bindCardActions(open, { tap: () => this._smallGesture('tap'), hold: gesture('hold'), doubleTap: gesture('double_tap') }) : null;
-    host.querySelectorAll('[data-hat-action]').forEach(button => button.addEventListener('click', event => {
-      event.stopPropagation();
-      if (button.dataset.hatAction === 'check') this._runSmallCheck();
-    }));
+    host.querySelectorAll('[data-hat-action]').forEach(button => {
+      // A held Enter presses a button again and again.
+      button.addEventListener('keydown', event => { if (event.repeat) event.preventDefault(); });
+      button.addEventListener('click', event => {
+        event.stopPropagation();
+        if (button.dataset.hatAction !== 'check') return;
+        // A second tap right after the first is the same wish. The gap is
+        // between the events themselves: one made while the question or the
+        // scan was on screen arrives late but keeps its time.
+        const since = event.timeStamp - (this._lastCheckTap ?? -Infinity);
+        this._lastCheckTap = event.timeStamp;
+        if (since >= 0 && since < 600) return;
+        this._runSmallCheck();
+      });
+    });
     const action = focusAction ? host.querySelector(`[data-hat-action="${focusAction.replace(/[^a-z0-9_]/g, '')}"]`) : null;
     // A busy (disabled) action cannot hold focus; it gets it back when enabled.
     this._smallRefocus = action?.disabled ? focusAction : null;
@@ -4832,8 +4848,8 @@ ${_RESPONSIVE_CONTROL_CSS}
     const pl = this._lang === 'pl';
     const few = n => n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14);
     const plFiles = n => n === 1 ? 'plik' : few(n) ? 'pliki' : 'plików';
-    const configCheck = pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Konfiguracja (ten skan sprawdza, czy pliki YAML się wczytają, nie schemat integracji).'
-      : 'Whether Home Assistant accepts the configuration: use the Config tab (this scan checks that the YAML files load, not integration schemas).';
+    const configCheck = pl ? 'Czy Home Assistant przyjmie konfigurację: użyj zakładki Konfiguracja (ten skan sprawdza pliki YAML; nie sprawdza schematów integracji, scalania pakietów ani tego, czy sekrety istnieją).'
+      : 'Whether Home Assistant accepts the configuration: use the Config tab (this scan checks the YAML files, not integration schemas, how packages merge or whether secrets exist).';
     let items, heading;
     if (r.graph) {
       // 5.4 integration: the include graph is followed; say what is left.
@@ -4897,6 +4913,9 @@ ${_RESPONSIVE_CONTROL_CSS}
       include_without_name: ['Znacznik !include bez nazwy pliku', 'Include tag without a file name'],
       not_a_mapping: ['Potrzebne są pary „nazwa: wartość”, a nie lista ani pojedyncza wartość', 'name: value pairs are needed here, not a list or a single value'],
       bad_package: ['Home Assistant nie użyje tego pakietu: zły typ', 'Home Assistant cannot use this package: wrong type'],
+      secret_alias: ['To secrets.yaml pod inną nazwą — nie jest otwierany', 'This is secrets.yaml under another name — not opened'],
+      template: ['Szablon lovelace_gen — nie sprawdzono', 'lovelace_gen template — not checked'],
+      include_arguments: ['!include z argumentami — nie da się ustalić pliku', '!include with arguments — the file cannot be told'],
       bad_package_name: ['Zła nazwa pakietu: dozwolone są litery a–z, cyfry i pojedyncze _ między nimi', 'Invalid package name: use a–z, 0–9 and single _ between them'],
       missing: ['Brak pliku', 'File is missing'],
       unreadable_or_symlink: ['Plik niedostępny lub dowiązanie symboliczne', 'Unreadable file or symbolic link'],
@@ -5046,7 +5065,7 @@ ${_RESPONSIVE_CONTROL_CSS}
   _renderCommonIssues() {
     return `
       <div class="tab-pane active" data-tab="common-issues">
-        ${HAYamlChecker.commonIssues(this._lang).map(cat => `
+        ${HAYamlChecker.commonIssues(this._lang, this._hass).map(cat => `
           <div class="issue-category">
             <h3>${cat.cat}</h3>
             ${cat.items.map(item => `
@@ -5088,6 +5107,8 @@ ${_RESPONSIVE_CONTROL_CSS}
     const editor = active?.id === 'yaml-input' || active?.id === 'template-input';
     const selection = editor ? {id: active.id, start: active.selectionStart,
       end: active.selectionEnd, direction: active.selectionDirection, scrollTop: active.scrollTop} : null;
+    // A pressed button stays focused when the tab is drawn again.
+    const pressed = !editor && active?.id && content.contains(active) ? active.id : null;
     const priorHeight = content.getBoundingClientRect().height;
     const refresh = this._activeTab === tab && (this._checkLoading || this._scanLoading || this._entityLoading || this._templateLoading);
     content.innerHTML = this._legacyCompactView() ? this._renderConfigCheck() : this._renderTabContent();
@@ -5100,6 +5121,7 @@ ${_RESPONSIVE_CONTROL_CSS}
       current?.setSelectionRange(selection.start, selection.end, selection.direction);
       if (current) current.scrollTop = selection.scrollTop;
     }
+    if (pressed) this.shadowRoot.getElementById(pressed)?.focus({preventScroll: true});
   }
 
   _supportDismissed() {
@@ -5127,6 +5149,8 @@ ${_RESPONSIVE_CONTROL_CSS}
     on('btn-check', 'click', () => this._runConfigCheck());
     on('btn-entity', 'click', () => this._runEntityValidation());
     on('btn-scan', 'click', () => this._runFileScan());
+    // It keeps the focus, so a held Enter would start one scan after another.
+    on('btn-scan', 'keydown', event => { if (event.repeat) event.preventDefault(); });
     on('btn-validate', 'click', () => {
       const ta = this.shadowRoot.getElementById('yaml-input');
       if (ta) this._runPasteValidation(ta.value);

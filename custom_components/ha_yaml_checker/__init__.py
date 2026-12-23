@@ -12,6 +12,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import async_get_platforms
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 import homeassistant.helpers.config_validation as cv
@@ -101,6 +102,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) 
             entry.async_on_unload(async_track_time_change(
                 hass, _async_daily_scan, hour=hour, minute=minute, second=second))
         entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+        # The first scan waits until Home Assistant has started: only then have
+        # add-ons registered their YAML tags. After a reload it runs at once.
+        first = runtime.coordinator
+
+        @callback
+        def _async_first_scan(_hass: HomeAssistant) -> None:
+            hass.async_create_task(first.async_scan())
+
+        entry.async_on_unload(async_at_started(hass, _async_first_scan))
     except BaseException:
         # Undo only what this attempt created; stored data stays.
         await runtime.coordinator.async_stop()
@@ -110,7 +120,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: YAMLCheckerConfigEntry) 
             await frontend.async_discard(hass, runtime.frontend_receipt)
         runtime.frontend_receipt = None
         raise
-    hass.async_create_task(runtime.coordinator.async_scan())
     return True
 
 

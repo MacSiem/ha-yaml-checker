@@ -339,9 +339,16 @@ test('Check now: administrator only, only with ha_yaml_checker.scan, asks first,
   assert.match(questions[0], /Check the configuration file syntax now\?/);
   assert.match(questions[0], /never secrets\.yaml/);
   assert.deepEqual(admin.calls.services, [], 'cancelled: nothing is called');
+  // A later tap: one within 600 ms of the tap before is taken for the same one.
+  let at = 0;
+  const later = button => {
+    const event = new window.MouseEvent('click', { bubbles: true, composed: true, cancelable: true });
+    Object.defineProperty(event, 'timeStamp', { value: Date.now() + (at += 1000) });
+    button.dispatchEvent(event);
+  };
   answer = true;
   action.focus();
-  action.click();
+  later(action);
   await flush();
   assert.equal(card.shadowRoot.querySelector('[data-hat-action="check"]').disabled, true, 'busy while the scan runs');
   card.shadowRoot.querySelector('[data-hat-action="check"]').click();
@@ -353,7 +360,7 @@ test('Check now: administrator only, only with ha_yaml_checker.scan, asks first,
   assert.equal(enabled.disabled, false);
   assert.equal(card.shadowRoot.activeElement, enabled, 'focus returns to the action');
   admin.hass.callService = async () => { throw new Error('Unauthorized'); };
-  enabled.click();
+  later(enabled);
   await flush();
   assert.equal(toasts.at(-1), 'The scan could not run.');
   assert.deepEqual(admin.calls.ws, [], 'the summary never reads over WebSocket');

@@ -32,6 +32,9 @@
 - A tag registered by an add-on in Home Assistant's YAML loader is no longer reported as unknown, and `!include` with arguments is accepted when an add-on has replaced it there.
 - `secrets.yaml` is not opened under another name either (`Secrets.yaml` on a system that ignores case, or a hard link).
 - The small card sizes say **YAML error**, not **syntax error**, and their tooltip says when secrets were not checked. The **Files** tab shows the note about secrets once.
+- With an add-on that replaces `!include` (lovelace_gen): the file named first in `!include [file, arguments]` is checked, and a `# lovelace_gen` template is shown as not checked instead of as a syntax error.
+- The first scan after a start waits until Home Assistant has started, so add-on tags are known.
+- **Scan System** keeps the focus; **Check now** ignores a held Enter and a second tap within 600 ms.
 - With the file count and warnings sensors both disabled, the card no longer says that included files were not checked.
 - Fixed: one file with impossible content (for example `"\UFFFFFFFF"`) stopped the whole scan and left the previous result on screen, and one folder without read permission stopped the rest of its include folder from being checked.
 - Fixed: when a file that could not be read may include further files, the card no longer says that every file was checked or that Home Assistant does not load the other YAML files; it says the list is incomplete.

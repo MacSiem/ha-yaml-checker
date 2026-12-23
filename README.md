@@ -58,7 +58,8 @@ tabs, layout and optional support link; they do not change your HA configuration
    error location, without storing or echoing pasted text. The standalone
    dashboard card marks syntax unverified.
 5. **Template tab.** Sends your Jinja2 expression to `POST template` —
-   the same rendering engine used by Developer Tools → Template — and shows
+   the same rendering engine used by **Settings → Tools → Template** (older
+   Home Assistant: **Developer tools → Template**) — and shows
    the rendered result or error.
 6. **Guide.** A static cheatsheet of common issues (indentation,
    quoting, automations, packages, possible legacy patterns, entity/template
@@ -352,6 +353,15 @@ Each file gets a YAML syntax result with the file and line of an error.
   path that leaves it is rejected, and symbolic links are never followed;
   such an include is reported as a warning at its file and line.
 - `secrets.yaml` is never opened, in any folder; `!secret` stays as written.
+  An include that leads to it under another name (other letter case, a hard
+  link) is not opened either and shows as a warning. This relies on the file
+  numbers the file system gives: on a network share that gives none, only the
+  name protects it; a hard link to another folder's `secrets.yaml` is looked
+  for among the first 20,000 entries of the configuration folder.
+- The first scan after a start runs when Home Assistant has started, so that
+  add-ons have registered their YAML tags. When an add-on has replaced
+  `!include`, a file starting with `# lovelace_gen` is a template and is not
+  checked; with arguments, the first item is followed as the file name.
 - Besides syntax, a file is an error when Home Assistant would refuse it: an
   `!env_var` that is not set and has no default, an unknown tag, a `<<` merge of
   something that is not a mapping, an impossible date, an anchor that contains
@@ -363,7 +373,8 @@ Each file gets a YAML syntax result with the file and line of an error.
   may take arguments when an add-on has replaced it there.
 - **No errors** means that no such error was found in the files loaded through
   includes. It does not check that your secrets exist (the card says so when
-  your files use `!secret`), integration schemas or entity IDs. Home Assistant's
+  your files use `!secret`), that packages merge without conflicts (for example
+  the same script defined twice), integration schemas or entity IDs. Home Assistant's
   configuration check (**Settings → Tools → YAML → Check configuration**; in
   older Home Assistant **Developer tools → YAML**) does.
 - A missing include target, an unreadable or too large file (over 2 MB), an
@@ -394,7 +405,7 @@ YAML Checker**.
 | `sensor.yaml_checker_scan_warnings` | Files and includes the latest scan could not check (too large, unreadable, changing, a missing include target, a path outside the configuration folder, an include loop) |
 | `sensor.yaml_checker_files_scanned` | Diagnostic: files whose syntax was checked. Attributes: `files_not_covered` (files of the include graph that were not checked), `outside_include_graph` (root `*.yaml` files `configuration.yaml` never includes, which Home Assistant does not load; information only) and `includes_not_checked` (includes that could not be followed) |
 | `sensor.yaml_checker_last_checked` | Time of the latest scan |
-| `binary_sensor.yaml_checker_configuration_problem` | On when a syntax error was found; unknown when the scan was incomplete |
+| `binary_sensor.yaml_checker_configuration_problem` | On when a file has an error (syntax or another one listed above); unknown when the scan was incomplete |
 | `button.yaml_checker_check` | Runs a scan through `ha_yaml_checker.scan` as the person who pressed it (administrators only) |
 | `ha_yaml_checker.scan` | Action (administrators and automations only) that runs a scan and can return a summary |
 | `ha_yaml_checker.send_test_notification` | Action (administrators only) that sends one test message to Home Assistant notifications and the notify services chosen in the options |
