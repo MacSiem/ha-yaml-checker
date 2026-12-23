@@ -2640,8 +2640,8 @@ function ycGuardSpace(target) {
   target.addEventListener('keyup', event => {
     if (event.key !== ' ') return;
     const node = event.composedPath()[0];
+    // The window and the card in it both check this, so it is kept until the next press.
     if (ycSpaceDown !== node && node?.closest?.('button,summary')) event.preventDefault();
-    ycSpaceDown = null;
   }, true);
 }
 class HAYamlChecker extends HTMLElement {

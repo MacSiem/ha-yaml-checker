@@ -55,6 +55,12 @@ for (const variant of ['button', 'tile', 'compact']) {
     assert.equal(key(close, 'keyup'), true, 'the release is not a press of Close');
     key(close, 'keydown');
     assert.equal(key(close, 'keyup'), false, 'a new press closes it');
+    // The card in the window has its own guard: the space bar must still press its buttons.
+    const inner = dialog.shadowRoot.querySelector('ha-yaml-checker') || dialog.querySelector('ha-yaml-checker');
+    const button = inner.shadowRoot.querySelector('button');
+    assert.ok(button, 'the card in the window has a button');
+    key(button, 'keydown');
+    assert.equal(key(button, 'keyup'), false, 'the space bar presses a button inside the window');
     const held = new window.KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, composed: true, cancelable: true });
     close.dispatchEvent(held);
     assert.equal(held.defaultPrevented, true, 'a held Enter does not press Close');
