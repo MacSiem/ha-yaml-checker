@@ -288,7 +288,7 @@ test('Polish summary wording, plural forms and spoken breakdown', async t => {
   }
   const missing = mount(smallHass({ language: 'pl' }).hass, { variant: 'tile' });
   await flush();
-  assert.equal(text(small(missing).querySelector('.hat-l-value')), 'Nieskonfigurowane');
+  assert.equal(text(small(missing).querySelector('.hat-l-value')), 'Brak integracji');
 });
 
 test('compact shows the parts on their own line; narrow sizes show the tool icon and the number, no ellipsis', async t => {

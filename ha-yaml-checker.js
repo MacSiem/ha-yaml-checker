@@ -1374,7 +1374,12 @@ const YC_SMALL_CSS = `:host{display:block;block-size:100%;font-family:var(--ha-f
 @container (max-width:180px){.hat-l[data-variant=compact] .hat-l-text{grid-template-columns:minmax(0,1fr)}.hat-l[data-variant=compact] .hat-l-line{text-align:start}.hat-l[data-variant=compact] .hat-l-name[data-yc-short]{font-size:0}.hat-l[data-variant=compact] .hat-l-name[data-yc-short]::after{content:attr(data-yc-short);font-size:14px}}
 @container (max-width:140px){.hat-l-line .hat-l-value{display:none}.yc-v-short{display:inline-flex}}
 @container (min-width:100px) and (max-width:140px){.hat-l[data-variant=compact] .hat-l-name{display:block}}
-@container (max-width:90px){.yc-v-short ha-icon{display:inline-flex}}`;
+@container (max-width:90px){.yc-v-short ha-icon{display:inline-flex}}
+.hat-l[data-variant] .hat-l-value{white-space:normal;text-overflow:clip;line-height:15px}
+@container (max-width:479px){.hat-l[data-variant=button] .yc-line,.hat-l[data-variant=tile] .yc-line{flex-wrap:wrap}.hat-l[data-variant] .yc-line .yc-parts{flex-basis:100%}.hat-l[data-variant] .yc-line .yc-part:first-child::before{content:none}}
+@container (max-width:180px){.hat-l[data-variant=button] .hat-l-text,.hat-l[data-variant=tile] .hat-l-text{padding-inline-end:0}}
+@container (max-width:339px){.hat-l[data-variant=tile] .hat-l-action-label{display:none}.hat-l[data-variant=tile] .hat-l-actions button{padding:0;inline-size:36px}.hat-l[data-variant=compact] .hat-l-text{grid-template-columns:minmax(0,1fr)}.hat-l[data-variant=compact] .hat-l-line{text-align:start}.hat-l[data-variant=compact] .hat-l-main{block-size:auto;min-block-size:36px}}
+@container (min-width:240px){[data-yc-state] .hat-l:not([data-variant=compact]) .hat-l-value{display:none}[data-yc-state] .hat-l:not([data-variant=compact]) .yc-line .yc-parts{flex-basis:100%;block-size:auto}[data-yc-state] .hat-l:not([data-variant=compact]) .yc-part{white-space:normal;line-height:15px}[data-yc-state] .hat-l:not([data-variant=compact]) .yc-part::before{content:none}}`;
 const YC_READABLE_CSS = `
 /* 5.4.4 readable text */
 :host { --text-secondary: color-mix(in srgb, var(--bento-text-secondary) 75%, var(--bento-text)); }
@@ -1655,7 +1660,7 @@ const YC_WORDS = {
     filesSome: n => `${ycPlural(n, false, ['file', 'files'])}, list incomplete`,
     filesSomeSpoken: n => `${ycPlural(n, false, ['file', 'files'])} checked, the full list of files is not known`,
     checked: 'checked' },
-  pl: { name: 'YAML Checker', loading: 'Wczytywanie…', unavailable: 'Niedostępna', disabled: 'Wyłączony', stateLines: { starting: 'Home Assistant się uruchamia', not_loaded: 'YAML Checker nie jest załadowany', disabled: 'YAML Checker jest wyłączony', absent: 'Integracja nie jest skonfigurowana', entities_off: 'Jego encje są wyłączone' }, notSetUp: 'Nieskonfigurowane', notSetUpSpoken: 'integracja YAML Checker nie jest skonfigurowana',
+  pl: { name: 'YAML Checker', loading: 'Wczytywanie…', unavailable: 'Niedostępna', disabled: 'Wyłączony', stateLines: { starting: 'Home Assistant się uruchamia', not_loaded: 'YAML Checker nie jest załadowany', disabled: 'YAML Checker jest wyłączony', absent: 'Integracja nie jest skonfigurowana', entities_off: 'Jego encje są wyłączone' }, notSetUp: 'Brak integracji', notSetUpSpoken: 'integracja YAML Checker nie jest skonfigurowana',
     notChecked: 'Jeszcze nie sprawdzono', notCheckedSpoken: 'jeszcze nie skanowano plików', noData: 'Brak danych', noDataSpoken: 'wynik skanu jest niedostępny',
     noErrors: 'Bez błędów', noErrorsSpoken: 'bez błędów YAML',
     partial: 'Niepełny skan', partialSpoken: 'w sprawdzonych plikach nie ma błędów YAML, skan jest niepełny',
@@ -1701,7 +1706,7 @@ function ycSummary(hass, options = {}) {
     const detail = ycStateText(hass, integration, ycLanguage(hass) === 'pl');
     const parts = options.compact ? [] : [{ kind: broken ? 'error' : 'info', text: w.stateLines[integration] }];
     const value = { starting: w.loading, not_loaded: w.unavailable, disabled: w.disabled, absent: w.notSetUp, entities_off: w.noData }[integration];
-    return { icon, name, value, secondary: parts.map(part => part.text).join(''), notice: detail, parts, state: broken ? 'error' : 'idle',
+    return { icon, name, value, secondary: parts.map(part => part.text).join(''), notice: detail, parts, stateLine: parts.length > 0, state: broken ? 'error' : 'idle',
       actions: integration === 'entities_off' ? actions : [], detail, short: { text: integration === 'starting' ? '…' : '—', icon } };
   }
   const data = ycSummaryData(hass);
@@ -1751,7 +1756,7 @@ function ycSummaryWithMissing(summary, missing, compact) {
   if (!missing) return summary;
   const state = summary.state === 'error' ? 'error' : 'warn', detail = `${summary.detail}. ${missing.long}`;
   if (compact) return { ...summary, state, detail, notice: [summary.notice, missing.long].filter(Boolean).join(' ') };
-  return { ...summary, state, detail, secondary: missing.line, parts: [{ kind: 'warn', text: missing.line }] };
+  return { ...summary, state, detail, stateLine: false, secondary: missing.line, parts: [{ kind: 'warn', text: missing.line }] };
 }
 // Decorates the module's summary markup: the full breakdown as aria-label and
 // tooltip, the secondary parts as separate items (a part that does not fit is
@@ -2622,6 +2627,23 @@ const createPanelToolbar = () => {
 };
 // HA_PANEL_TOOLBAR_END
 
+// A key that opened a window from a small card must not press Close in it: the
+// space bar presses a button when released, a held Enter again and again.
+let ycSpaceDown = null;
+function ycGuardSpace(target) {
+  target.addEventListener('keydown', event => {
+    const node = event.composedPath()[0];
+    if (event.key === ' ' && !event.repeat) ycSpaceDown = node;
+    // A held Enter repeats on whatever has the focus by then.
+    if (event.repeat && event.key === 'Enter' && node?.closest?.('button,summary')) event.preventDefault();
+  }, true);
+  target.addEventListener('keyup', event => {
+    if (event.key !== ' ') return;
+    const node = event.composedPath()[0];
+    if (ycSpaceDown !== node && node?.closest?.('button,summary')) event.preventDefault();
+    ycSpaceDown = null;
+  }, true);
+}
 class HAYamlChecker extends HTMLElement {
   static getConfigElement() { return document.createElement('ha-yaml-checker-editor'); }
   static getStubConfig() { return { type: 'custom:ha-yaml-checker', title: 'YAML Checker' }; }
@@ -2630,6 +2652,7 @@ class HAYamlChecker extends HTMLElement {
     this._toolId = this.tagName.toLowerCase().replace('ha-', '');
     this._lang = (navigator.language || '').startsWith('pl') ? 'pl' : 'en';
     this.attachShadow({ mode: 'open' });
+    ycGuardSpace(this);
     this._hass = null;
     this._requestEpoch = 0;
     this._yamlReports = createYamlReports();
@@ -3367,6 +3390,7 @@ class HAYamlChecker extends HTMLElement {
     if (descriptor.kind === 'open-full') {
       const title = typeof this._raw?.title === 'string' && this._raw.title.trim() ? this._raw.title : 'YAML Checker';
       this._fullDialog = YC_LAYOUT_API.openFullCardDialog(this, YC_TAG, YC_LAYOUT_API.fullConfigFor(this._raw), { hass: this._hass, title, language: this._lang });
+      if (this._guardedDialog !== this._fullDialog) { this._guardedDialog = this._fullDialog; ycGuardSpace(this._fullDialog); }
       return true;
     }
     return YC_LAYOUT_API.fireTapAction(this, descriptor, null);
@@ -3384,6 +3408,7 @@ class HAYamlChecker extends HTMLElement {
     const missing = ycMissing(this);
     const summary = ycSummaryWithMissing(ycSummary(this._hass, { actions: this._smallActions(), compact }), missing, compact);
     host.toggleAttribute('data-yc-missing', !!missing);
+    host.toggleAttribute('data-yc-state', !!summary.stateLine);
     const markup = YC_LAYOUT_API.renderSummary(this._layout, summary, _esc);
     const html = `${markup}\u0000${JSON.stringify([summary.detail, summary.parts, summary.short])}`;
     if (html === this._lastSmallHtml) return;
