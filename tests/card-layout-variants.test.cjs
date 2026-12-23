@@ -337,7 +337,7 @@ test('Check now: administrator only, only with ha_yaml_checker.scan, asks first,
   await flush();
   assert.equal(questions.length, 1);
   assert.match(questions[0], /Check the configuration file syntax now\?/);
-  assert.match(questions[0], /never secrets\.yaml/);
+  assert.match(questions[0], /values from secrets\.yaml are never shown/);
   assert.deepEqual(admin.calls.services, [], 'cancelled: nothing is called');
   answer = true;
   action.focus();

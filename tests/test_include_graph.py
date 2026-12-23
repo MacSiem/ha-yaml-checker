@@ -136,17 +136,19 @@ class IncludeGraph(unittest.TestCase):
         self.assertEqual(self.rows(result)["packages/real.yaml"]["status"], "pass")
         self.assertNotIn("linked.yaml", self.rows(result), "a linked root file is not listed twice")
 
-    def test_secrets_yaml_is_never_opened_and_secret_stays_opaque(self) -> None:
+    def test_secrets_yaml_gives_names_only_and_no_value_reaches_the_result(self) -> None:
         write(self.root, "configuration.yaml", "api: !secret api_key\nmore: !include secrets.yaml\nx: !include_dir_named conf\n")
         write(self.root, "secrets.yaml", "api_key: PRIVATE-CANARY\n")
-        write(self.root, "conf/secrets.yaml", "api_key: PRIVATE-CANARY\n")
+        write(self.root, "conf/secrets.yaml", "other: PRIVATE-CANARY\n")
         write(self.root, "conf/a.yaml", "k: !secret other\n")
         real_open = os.open
         opened = []
         with mock.patch.object(MODULE.os, "open", side_effect=lambda name, *a, **k: opened.append(str(name)) or real_open(name, *a, **k)), \
                 mock.patch.object(builtins, "open", side_effect=AssertionError("no builtin open")):
             result = self.scan()
-        self.assertFalse([name for name in opened if "secrets" in name])
+        self.assertEqual(sorted(name for name in opened if "secrets" in name), ["secrets.yaml", "secrets.yaml"],
+                         "one read per folder that is asked")
+        self.assertNotIn("PRIVATE", repr(result))
         rows = self.rows(result)
         self.assertEqual(rows["secrets.yaml"], {"file": "secrets.yaml", "status": "skipped", "reason": "secret_file"})
         self.assertEqual(rows["conf/a.yaml"]["status"], "pass")
@@ -176,7 +178,9 @@ class IncludeGraph(unittest.TestCase):
         bad = self.rows(result)["packages/deep/bad.yaml"]
         self.assertEqual((bad["status"], bad["line"]), ("fail", 4))
         self.assertEqual(self.rows(result)["packages/good.yaml"]["status"], "pass")
-        self.assertEqual(self.problems(result), [("packages/tagged.yaml", 1, "invalid_include", None)])
+        tagged = self.rows(result)["packages/tagged.yaml"]
+        self.assertEqual((tagged["status"], tagged["reason"], tagged["line"]), ("fail", "include_without_name", 1))
+        self.assertEqual(self.problems(result), [], "one error, not an error and a warning")
 
     def test_root_yaml_outside_the_include_graph_is_counted_not_opened(self) -> None:
         write(self.root, "configuration.yaml", "automation: !include automations.yaml\n")

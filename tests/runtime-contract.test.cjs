@@ -466,7 +466,7 @@ test('include-graph scan: problems first, includes at file and line, checked fil
   assert.match(note, /54 of 57 files checked\./, 'the total is the include graph only');
   assert.match(note, /1 YAML file in the configuration folder is not included from configuration\.yaml\. HA does not load it, so it is not part of the configuration or of this result/);
   assert.match(note, /never through symbolic links/);
-  assert.match(note, /secrets\.yaml is never read; !secret is not resolved\./);
+  assert.match(note, /From secrets\.yaml the scan uses only the names, to find a missing !secret; values are never shown\./);
   instance._lang = 'pl';
   box.innerHTML = instance._renderScanResult(r);
   const pl = box.querySelector('[data-not-covered]').textContent.replace(/\s+/g, ' ');

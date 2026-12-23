@@ -80,6 +80,7 @@ class SyntaxTests(unittest.TestCase):
             (root / "packages").mkdir()
             (root / "packages" / "lights.yaml").write_text("light: []\n")
             (root / "automations.yaml").write_text("- id: one\n")
+            (root / "secrets.yaml").write_text("PRIVATE-CANARY: PRIVATE-VALUE\n")
             result = MODULE.scan_files(root)
             self.assertEqual(result["schema"], "ha-yaml-file-scan-v2")
             self.assertEqual(result["scope"], "include_graph")

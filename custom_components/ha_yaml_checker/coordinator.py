@@ -49,6 +49,16 @@ _REASON_MESSAGES = {
     "include_loop": "Include loop",
     "too_deep": "Includes are nested too deeply",
     "invalid_include": "Include tag without a valid file name",
+    # Files with an error that is not about syntax.
+    "secret_missing": "A !secret name is not in secrets.yaml",
+    "env_missing": "An !env_var variable is not set and has no default",
+    "unknown_tag": "Unknown YAML tag",
+    "bad_merge": "A << merge needs a mapping or a list of mappings",
+    "bad_value": "A value cannot be read, for example an impossible date",
+    "recursive_anchor": "An anchor contains itself",
+    "include_without_name": "Include tag without a file name",
+    "secrets_invalid": "secrets.yaml has an error or is not a list of name: value lines",
+    "secrets_unreadable": "secrets.yaml cannot be read",
 }
 _is_warning = is_warning
 
@@ -87,8 +97,10 @@ def summarize(result: dict[str, Any] | None, max_issues: int = DEFAULT_MAX_ISSUE
     issues: list[dict[str, Any]] = []
     for row in rows:
         if row.get("status") == "fail":
+            reason = row.get("reason")
             issues.append({"file": row.get("file"), "line": row.get("line"), "column": row.get("column"),
-                           "severity": "error", "message": "YAML syntax error"})
+                           "severity": "error", "message": _REASON_MESSAGES.get(reason, "YAML syntax error"),
+                           **({"reason": reason} if reason else {})})
         elif _is_warning(row):
             reason = row.get("reason")
             issues.append({"file": row.get("file"), "line": None, "column": None, "severity": "warning",

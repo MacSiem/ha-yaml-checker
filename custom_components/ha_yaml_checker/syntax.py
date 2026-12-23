@@ -1,7 +1,9 @@
 """Bounded YAML syntax parsing without construction or evaluation.
 
 ``check_syntax`` never touches files. ``scan_files`` follows Home Assistant's
-include graph from configuration.yaml, read-only, inside the config folder.
+include graph from configuration.yaml, read-only, inside the config folder, and
+also refuses in those files what Home Assistant's loader refuses. Constructed
+values are thrown away at once; from secrets.yaml only the names are kept.
 """
 
 from __future__ import annotations
@@ -35,6 +37,15 @@ C_LOADER = getattr(yaml, "CSafeLoader", None)
 PARSER_ERRORS = (yaml.YAMLError, ValueError, OverflowError, RecursionError)
 # libyaml composes nodes recursively in C; deeper files are not composed.
 MAX_C_COMPOSE_DEPTH = 100
+# Merge keys can multiply a mapping; no real file comes near this.
+MAX_MERGED_PAIRS = 100_000
+_YAML_TAG = "tag:yaml.org,2002:"
+# Sequences whose items may have a list or mapping as their key.
+_PAIR_TAGS = (_YAML_TAG + "pairs", _YAML_TAG + "omap")
+# Plain scalars with these tags are converted when loaded, which can fail.
+_CONVERTED = {_YAML_TAG + name: getattr(yaml.SafeLoader, f"construct_yaml_{name}")
+              for name in ("int", "float", "timestamp")}
+_SCALARS = yaml.SafeLoader("")
 
 
 def check_syntax(source: str, *, max_bytes: int = MAX_BYTES, max_events: int = MAX_EVENTS,
@@ -89,8 +100,9 @@ def _parse(source: str, loader, max_events: int, on_event) -> int | None:
     """
     includes = documents = 0
     anchors: dict[str, bool] = {}  # anchor name -> it names a list or mapping
-    # One entry per open collection: None for a list, else "a key comes next".
-    stack: list[bool | None] = []
+    # One entry per open collection: for a mapping "a key comes next", else
+    # None for a list, "pairs" for !!pairs and !!omap, "free" for their items.
+    stack: list[bool | str | None] = []
     bad_key = None
     for count, event in enumerate(yaml.parse(source, loader), start=1):
         if count > max_events:
@@ -109,12 +121,15 @@ def _parse(source: str, loader, max_events: int, on_event) -> int | None:
                     if event.anchor in anchors:
                         raise yaml.MarkedYAMLError(problem="duplicate anchor", problem_mark=event.start_mark)
                     anchors[event.anchor] = collection
-            if stack and stack[-1] is not None:
+            if stack and isinstance(stack[-1], bool):
                 if stack[-1] and collection and bad_key is None:
                     bad_key = event.start_mark
                 stack[-1] = not stack[-1]
             if isinstance(event, yaml.CollectionStartEvent):
-                stack.append(True if isinstance(event, yaml.MappingStartEvent) else None)
+                if isinstance(event, yaml.MappingStartEvent):
+                    stack.append("free" if stack and stack[-1] == "pairs" else True)
+                else:
+                    stack.append("pairs" if tag in _PAIR_TAGS else None)
         elif isinstance(event, yaml.CollectionEndEvent):
             stack.pop()
         elif isinstance(event, yaml.DocumentStartEvent):
@@ -297,7 +312,12 @@ def _usable_path(value: str) -> bool:
 
 
 class _References:
-    """Include references among the parser events of one file, plus malformed ones."""
+    """Include references among the parser events of one file, plus malformed ones.
+
+    It also notes what only Home Assistant's constructors can refuse: ``checks``
+    are the tags judged on the spot, ``construct`` says the file has something
+    (another tag, a merge, an alias, an impossible value) that must be built.
+    """
 
     def __init__(self) -> None:
         self.reset()
@@ -305,6 +325,8 @@ class _References:
     def reset(self) -> None:
         self.refs: list[dict[str, Any]] = []
         self.bad: list[dict[str, Any]] = []
+        self.checks: list[tuple[str, str, Any]] = []
+        self.construct = False
         self.depth = self.max_depth = 0
 
     def __call__(self, event) -> None:
@@ -313,16 +335,260 @@ class _References:
             self.max_depth = max(self.max_depth, self.depth)
         elif isinstance(event, yaml.CollectionEndEvent):
             self.depth -= 1
+        elif isinstance(event, yaml.AliasEvent):
+            self.construct = True
         tag = getattr(event, "tag", None)
-        if not (isinstance(tag, str) and INCLUDE_TAG.fullmatch(tag)):
+        value = getattr(event, "value", None)
+        if not isinstance(tag, str):
+            if isinstance(event, yaml.ScalarEvent) and event.implicit[0] and _refused_plain(value):
+                self.construct = True
+            return
+        include = INCLUDE_TAG.fullmatch(tag)
+        scalar = isinstance(event, yaml.ScalarEvent)
+        if scalar and (tag in ("!secret", "!env_var") or (include and not value)):
+            self.checks.append((tag, value, event.start_mark))
+        elif not (scalar and (include or tag == "!input")):
+            self.construct = True
+        if not include:
             return
         mark = event.start_mark
         where = {"tag": tag, "line": mark.line + 1, "column": mark.column + 1}
-        value = getattr(event, "value", None)
-        if isinstance(event, yaml.ScalarEvent) and isinstance(value, str) and value.strip() and _usable_path(value):
+        if scalar and value.strip() and _usable_path(value):
             self.refs.append({**where, "value": value.strip()})
-        else:
+        elif scalar and value:
             self.bad.append(where)
+
+
+def _refused_plain(value: str) -> bool:
+    """True for a plain scalar that may not load: <<, = or an impossible number or date."""
+    if value in ("<<", "="):
+        return True
+    if value[:1] not in "+-.0123456789" or not value:
+        return False
+    tag = _SCALARS.resolve(yaml.ScalarNode, value, (True, False))
+    if tag not in _CONVERTED:
+        return False
+    try:
+        _CONVERTED[tag](_SCALARS, yaml.ScalarNode(tag, value))
+    except Exception:  # noqa: BLE001 - whatever it is, building the file says where
+        return True
+    return False
+
+
+class _Included(str):
+    """Stands for what an include tag would bring: the tag, with the name as value."""
+
+    tag = ""
+
+
+class _Refused(Exception):
+    """Home Assistant would not load this: a fixed reason code and a place, never text."""
+
+    def __init__(self, reason: str, mark=None) -> None:
+        super().__init__(reason)
+        self.reason, self.mark = reason, mark
+
+
+def _missing_env(value) -> bool:
+    args = value.split() if isinstance(value, str) else []
+    return not args or (len(args) == 1 and args[0] not in os.environ)
+
+
+def _refusal(tag: str, value, has_secret) -> str | None:
+    """Reason why Home Assistant refuses one !secret, !env_var or empty !include."""
+    if tag == "!secret":
+        return None if has_secret is not None and isinstance(value, str) and has_secret(value) else "secret_missing"
+    if tag == "!env_var":
+        return "env_missing" if _missing_env(value) else None
+    return None if isinstance(value, str) and value else "include_without_name"
+
+
+def _builder(base):
+    """Home Assistant's constructors (util/yaml/loader.py) without reading or keeping anything."""
+
+    class Builder(base):
+        has_secret = None
+
+        def construct_object(self, node, deep=False):
+            try:
+                return super().construct_object(node, deep)
+            except (_Refused, RecursionError):
+                raise
+            except Exception as error:  # noqa: BLE001 - the text may quote the file: never kept
+                problem = str(getattr(error, "problem", ""))
+                if problem.startswith("found unconstructable recursive"):
+                    reason = "recursive_anchor"
+                elif problem.startswith("expected a mapping"):
+                    reason = "bad_merge"
+                elif node.tag not in self.yaml_constructors and not node.tag.startswith(_YAML_TAG):
+                    reason = "unknown_tag"
+                else:
+                    reason = "bad_value"
+                raise _Refused(reason, getattr(error, "problem_mark", None) or node.start_mark) from None
+
+        def flatten_mapping(self, node):
+            super().flatten_mapping(node)
+            if len(node.value) > MAX_MERGED_PAIRS:
+                raise RecursionError
+
+    def mapping(loader, node):
+        loader.flatten_mapping(node)
+        pairs = loader.construct_pairs(node)
+        return dict(pairs)
+
+    def sequence(loader, node):
+        (value,) = loader.construct_yaml_seq(node)
+        return value
+
+    def tagged(loader, node):
+        tag = "!include" if INCLUDE_TAG.fullmatch(node.tag) else node.tag
+        reason = _refusal(tag, node.value, loader.has_secret)
+        if reason is not None:
+            raise _Refused(reason, node.start_mark)
+        return ""
+
+    def included(node):
+        value = _Included(node.value)
+        value.tag = node.tag
+        return value
+
+    def include(loader, node):
+        if not isinstance(node.value, str):
+            raise _Refused("include_without_name", node.start_mark)
+        tagged(loader, node)
+        return included(node)
+
+    Builder.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+    Builder.add_constructor(yaml.resolver.BaseResolver.DEFAULT_SEQUENCE_TAG, sequence)
+    for name in ("!include", "!include_dir_list", "!include_dir_merge_list", "!include_dir_named",
+                 "!include_dir_merge_named"):
+        Builder.add_constructor(name, include)
+    Builder.add_constructor("!secret", tagged)
+    Builder.add_constructor("!env_var", tagged)
+    Builder.add_constructor("!input", lambda loader, node: "")
+    return Builder
+
+
+_PY_BUILDER = _builder(yaml.SafeLoader)
+_C_BUILDER = None if C_LOADER is None else _builder(C_LOADER)
+
+
+def _build(source: str, depth: int, has_secret) -> Any:
+    """What Home Assistant would get from a parsed file; raises _Refused or RecursionError."""
+    builders = [_PY_BUILDER]
+    if C_LOADER is not None and depth <= MAX_C_COMPOSE_DEPTH:
+        builders.insert(0, _C_BUILDER)
+    for builder in builders:
+        loader = builder(source)
+        loader.has_secret = has_secret
+        try:
+            return loader.get_single_data()
+        except RecursionError:
+            raise  # too deep or too much merged to build: not checked
+        except _Refused:
+            raise
+        except PARSER_ERRORS as error:
+            # Only the other parser reads this file.
+            if builder is builders[-1]:
+                raise _Refused("bad_value", getattr(error, "problem_mark", None)) from None
+        except Exception:  # noqa: BLE001 - nothing with file content may leave as a traceback
+            raise _Refused("bad_value") from None
+        finally:
+            loader.dispose()
+    return None
+
+
+def _rejected(source: str, found: _References, has_secret) -> dict[str, Any] | None:
+    """Row fields when Home Assistant's loader refuses a file that parses."""
+    try:
+        if found.construct:
+            _build(source, found.max_depth, has_secret)
+        else:
+            for tag, value, mark in found.checks:
+                reason = _refusal("!include" if INCLUDE_TAG.fullmatch(tag) else tag, value, has_secret)
+                if reason is not None:
+                    raise _Refused(reason, mark)
+    except RecursionError:
+        return {"status": "skipped", "reason": "too_complex"}
+    except _Refused as refused:
+        where = {} if refused.mark is None else {"line": refused.mark.line + 1, "column": refused.mark.column + 1}
+        return {"status": "fail", "reason": refused.reason, **where}
+    return None
+
+
+class _Secrets:
+    """The secret names Home Assistant would find for a file, one read per folder.
+
+    Like Home Assistant it looks into secrets.yaml of the file's folder and then
+    of each folder above, up to the configuration folder. A secrets.yaml that
+    cannot be used gets one row of its own; the files that need it are not
+    blamed. Values are dropped as soon as the names are known.
+    """
+
+    def __init__(self, tree: _ConfigTree) -> None:
+        self.tree = tree
+        self.folders: dict[str, frozenset[str] | None] = {}
+        self.rows: list[dict[str, Any]] = []
+
+    def has(self, requester: str, name: str) -> bool:
+        """False only when no secrets file on the way has the name."""
+        for parent in PurePosixPath(requester).parents:
+            folder = posixpath.normpath(str(parent))
+            if folder == ".." or folder.startswith(("../", "/")):
+                continue
+            folder = "" if folder == "." else folder
+            if folder not in self.folders:
+                self.folders[folder] = self._load(posixpath.join(folder, SECRET_FILE))
+            names = self.folders[folder]
+            if names is None:
+                return True  # reported on that file
+            if name in names:
+                return True
+        return False
+
+    def _load(self, rel: str, seen: tuple[str, ...] = ()) -> frozenset[str] | None:
+        """Names in one secrets file; ``seen`` are the files that included it."""
+        raw, reason = self.tree.read(rel)
+        if reason == "missing" and not seen:
+            return frozenset()
+        row: dict[str, Any] = {"file": rel, "status": "fail", "reason": "secrets_invalid"}
+        if reason == "missing":
+            row["file"] = seen[-1]  # it includes a file that is not there
+        elif reason is not None:
+            full = os.path.join(self.tree.lexical, *rel.split("/"))
+            if os.path.realpath(full) != os.path.join(self.tree.real, *rel.split("/")):
+                # Home Assistant follows a link, this scan never does.
+                row.update(status="skipped", reason="unreadable_or_symlink")
+            elif reason in ("unreadable_or_symlink", "not_regular_file"):
+                row["reason"] = "secrets_unreadable"
+            else:
+                row.update(status="skipped", reason=reason)
+        else:
+            try:
+                source = raw.decode("utf-8")
+                found = _References()
+                parsed = check_syntax(source, max_bytes=MAX_FILE_BYTES, max_events=100000, on_event=found)
+                if parsed["status"] == "unsupported":
+                    row.update(status="skipped", reason=parsed["reason"])
+                elif parsed["status"] != "valid":
+                    row.update({key: parsed[key] for key in ("line", "column") if parsed.get(key)})
+                else:
+                    content = _build(source, found.max_depth, None)
+                    if isinstance(content, _Included):
+                        # The whole file is another one: its names count.
+                        target = self.tree.relative(rel, content.strip()) if content.tag == "!include" else None
+                        if target is not None and target != rel and target not in seen and len(seen) < MAX_DEPTH:
+                            return self._load(target, (*seen, rel))
+                        row.update(status="skipped", reason="too_complex")
+                    elif isinstance(content, dict):
+                        return frozenset(key for key in content if isinstance(key, str) and key != "logger")
+            except _Refused as refused:
+                if refused.mark is not None:
+                    row.update(line=refused.mark.line + 1, column=refused.mark.column + 1)
+            except Exception:  # noqa: BLE001 - nothing about this file may reach a log
+                pass
+        self.rows.append(row)
+        return None
 
 
 def _compose(source: str, depth: int):
@@ -377,9 +643,11 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
 
     Starts at configuration.yaml and follows !include and the four
     !include_dir_* tags recursively (and YAML-mode dashboards), only inside the
-    config folder and never through a symbolic link. secrets.yaml is never
-    opened and !secret stays an opaque tag. Rows carry config-relative paths,
-    statuses, fixed reason codes and line/column numbers; never file content.
+    config folder and never through a symbolic link. A file Home Assistant's
+    loader would refuse (a secret or environment variable that is not there, an
+    unknown tag, a bad merge or value) fails with a reason code. secrets.yaml is
+    read only for its names. Rows carry config-relative paths, statuses, fixed
+    reason codes and line/column numbers; never file content.
     Problems that stop a reference from being followed are attributed to the
     file and line of the include. Root *.yaml files no include reaches are not
     part of the configuration (HA never loads them): they are listed as
@@ -395,6 +663,7 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
         rows.append({"file": ROOT_FILE, "status": "skipped", "reason": "read_error"})
         return _result(rows, problems, notes, unlisted=True)
     seen: dict[str, dict[str, Any]] = {}
+    secrets = _Secrets(tree)
     referenced: set[str] = set()
     chain: list[str] = []
     chains: dict[str, list[str]] = {}
@@ -410,7 +679,7 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
             item["target"] = target
         (problems if into is None else into).append(item)
 
-    def visit(rel: str, depth: int, origin: dict[str, Any] | None) -> None:
+    def visit(rel: str, depth: int, origin: dict[str, Any] | None, loaded_as: str) -> None:
         nonlocal unlisted
         referenced.add(rel)
         if posixpath.basename(rel) == SECRET_FILE:
@@ -454,7 +723,10 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
             if row["status"] == "fail" and len(chain) > 1:
                 chains[rel] = chain[1:]
             return
-        row["status"] = "pass"
+        # The includes of a refused file are followed all the same.
+        row.update(_rejected(source, found, lambda name: secrets.has(loaded_as, name)) or {"status": "pass"})
+        if row["status"] == "fail" and len(chain) > 0 and rel != ROOT_FILE:
+            chains[rel] = chain[1:]
         refs, bad = found.refs, found.bad
         if rel == ROOT_FILE:
             refs += _lovelace_files(source, found.max_depth)
@@ -469,8 +741,12 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
                 if target is None:
                     problem(where, "outside_config")
                     continue
+                # The path as Home Assistant joins it, "..": it decides which
+                # secrets.yaml files are asked.
+                value = ref["value"].replace(os.sep, "/")
+                joined = target if posixpath.isabs(value) else posixpath.join(posixpath.dirname("" if ref["tag"] == "lovelace" else loaded_as), value)
                 if ref["tag"] in ("!include", "lovelace"):
-                    visit(target, depth + 1, where)
+                    visit(target, depth + 1, where, joined)
                     continue
                 files, skipped, walk_reason = tree.yaml_files(target, MAX_DEPTH - depth)
                 if walk_reason == "missing":
@@ -481,12 +757,12 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
                     referenced.add(name)
                     problem(where, skip_reason, name)
                 for name in files:
-                    visit(name, depth + 1, where)
+                    visit(name, depth + 1, where, posixpath.join(joined, posixpath.relpath(name, target or ".")))
         finally:
             chain.pop()
 
     try:
-        visit(ROOT_FILE, 0, None)
+        visit(ROOT_FILE, 0, None, ROOT_FILE)
         # Root *.yaml files the include graph does not reach are listed, never opened.
         for name in tree.root_yaml():
             if name != SECRET_FILE and name not in referenced:
@@ -496,7 +772,7 @@ def scan_files(config_dir: Path) -> dict[str, Any]:
         unlisted = True
     finally:
         tree.close()
-    return _result(rows, problems, notes, chains, unlisted)
+    return _result(rows + secrets.rows, problems, notes, chains, unlisted)
 
 
 # Problems behind which there may be files nobody listed.
@@ -514,7 +790,8 @@ def _text(name: str) -> str:
 
 def _result(rows: list[dict[str, Any]], problems: list[dict[str, Any]], notes: list[dict[str, Any]],
             chains: dict[str, list[str]] | None = None, unlisted: bool = False) -> dict[str, Any]:
-    rows.append({"file": SECRET_FILE, "status": "skipped", "reason": "secret_file"})
+    if not any(row["file"] == SECRET_FILE for row in rows):
+        rows.append({"file": SECRET_FILE, "status": "skipped", "reason": "secret_file"})
     # A name on disk that is not UTF-8 arrives with surrogates, which JSON cannot carry.
     for item in (*rows, *problems, *notes):
         for key in ("file", "target"):
@@ -531,7 +808,7 @@ def _result(rows: list[dict[str, Any]], problems: list[dict[str, Any]], notes: l
     return result
 
 
-# Reasons that mean "nothing to report": the secrets file (never read) and,
+# Reasons that mean "nothing to report": a usable secrets file (no row of its own) and,
 # for results of the 5.3 allowlist, optional files that do not exist.
 _EXPECTED = ("secret_file",)
 

@@ -372,7 +372,7 @@ function createExportDialog(options) {
 }
 // END HA TOOLS EXPORT V3
 
-// BEGIN HA YAML REPORTS V1 source-sha256=14db561d14ed7e076b699a6b989a71a8554802a9bc7ae7e12ce229752e6c30a7
+// BEGIN HA YAML REPORTS V1 source-sha256=02d7608da7d9be97156ac16a9d9cb6eefc9c543121ce161e0170abb3b84d787b
 // Reviewed YAML Checker report policy. No raw objects, arbitrary strings or recursive redaction.
 function csvCell(value) {
   let text = typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
@@ -388,7 +388,7 @@ function createYamlReports({now = () => Date.now(), monotonic = () => performanc
       en:'Automation references and state snapshot only; script configuration unsupported; unnamed entities capped at 50. No IDs, aliases, names or configuration.',
       pl:'Tylko odwołania automatyzacji i migawka stanów; konfiguracja skryptów nieobsługiwana; encje bez nazw ograniczone do 50. Bez ID, aliasów, nazw i konfiguracji.'},
     files: {method:'explicit registry/log counts and ha_yaml_checker/scan_files',source:'ha_registry_and_top_level_syntax',metrics:['files','checks','errors','skipped','notChecked','entities','devices','areas','logErrors','logWarnings','components'],
-      en:'YAML syntax of the files reached from configuration.yaml through includes (top-level files only with a 5.3 integration); secrets are not read; registry/log counts may be unavailable. fileSlot follows the 1-based file list shown by the checker; locations cover observed diagnostics only, capped at 500. No file paths, log content, HA address or configuration.',
+      en:'YAML syntax of the files reached from configuration.yaml through includes (top-level files only with a 5.3 integration); secret values are never included; registry/log counts may be unavailable. fileSlot follows the 1-based file list shown by the checker; locations cover observed diagnostics only, capped at 500. No file paths, log content, HA address or configuration.',
       pl:'Składnia YAML plików osiągalnych z configuration.yaml przez dołączenia (z integracją 5.3 tylko pliki główne); sekrety nie są czytane; liczniki rejestrów/logów mogą być niedostępne. fileSlot to pozycja od 1 na liście plików karty; lokalizacje obejmują tylko zaobserwowane diagnozy, limit 500. Bez ścieżek, treści logów, adresu HA i konfiguracji.'},
     paste: {method:'explicit local heuristics and ha_yaml_checker/check_syntax',source:'local_heuristics_and_optional_ha_syntax',metrics:['checks','lines','errors','warnings','hints','syntaxErrors','skipped','notChecked'],
       en:'Local heuristic counts (errors/warnings/hints, counted as the card shows them) plus optional HA syntax parser (syntaxErrors is the first parser diagnostic); no schema/integration validation or included files. Available line/column numbers cover observed diagnostics only, capped at 500. No pasted YAML or diagnostic messages.',
@@ -1571,6 +1571,9 @@ function ycMissing(card) {
 // files or includes the scan could not check; files = files whose syntax was
 // checked; notCovered = files the scan knows of but did not check (null for a
 // 5.3 integration, which checked top-level files only and reported no coverage).
+// 5.4 with both the file count and the warnings sensor disabled looks like 5.3
+// in the registry; only 5.4.3 and newer have the test notification action.
+const ycBothCountsOff = (hass, index) => !index.files && !index.warnings && !!hass?.services?.[YC_DOMAIN]?.send_test_notification;
 function ycSummaryData(hass) {
   const states = hass?.states || {};
   const index = ycEntities(hass);
@@ -1588,7 +1591,9 @@ function ycSummaryData(hass) {
     unlisted: files?.attributes?.list_incomplete === true,
     // A 5.3 integration reports no coverage: it checked top-level files only.
     // (5.4 with the file count disabled still has its warnings sensor.)
-    topOnly: ycCountValue(files?.attributes?.files_not_covered) === null && !(index.warnings && !index.files),
+    topOnly: ycCountValue(files?.attributes?.files_not_covered) === null && !(index.warnings && !index.files)
+      && !ycBothCountsOff(hass, index),
+    bothOff: ycBothCountsOff(hass, index),
     problem: problem === 'on' ? true : problem === 'off' ? false : null,
     checked: index.lastChecked ? ycIsoTime(states[index.lastChecked]?.state) : null };
 }
@@ -1700,7 +1705,7 @@ function ycSummary(hass, options = {}) {
   if (data.source === 'none') {
     return { icon: idleIcon, name, value: w.notSetUp, secondary: '', parts: [], state: 'idle', actions, detail: w.notSetUpSpoken, short: { text: '—', icon: idleIcon } };
   }
-  const { errors, warnings, files, notCovered, topOnly, unlisted } = data;
+  const { errors, warnings, files, notCovered, topOnly, bothOff, unlisted } = data;
   const failing = errors !== null ? errors > 0 : data.problem === true;
   const clock = data.checked ? ycClock(hass, data.checked) : '';
   if (errors === null && data.problem === null && !clock) {
@@ -1721,7 +1726,7 @@ function ycSummary(hass, options = {}) {
   if (files !== null) {
     const [text, said] = topOnly ? [w.filesTop(files), w.filesTopSpoken(files)]
       : unlisted ? [w.filesSome(files), w.filesSomeSpoken(files)]
-      : notCovered === null ? [w.filesSpoken(files), w.filesSpoken(files)]
+      : notCovered === null ? [bothOff ? w.files(files) : w.filesSpoken(files), bothOff ? w.files(files) : w.filesSpoken(files)]
       : notCovered > 0 ? [w.filesOf(files, files + notCovered), w.filesOfSpoken(files, files + notCovered)]
         : [w.files(files), w.filesSpoken(files)];
     parts.push({ kind: 'info', text }); spoken.push(said);
@@ -3381,8 +3386,8 @@ class HAYamlChecker extends HTMLElement {
     const hass = this._hass;
     if (this._smallScanBusy || hass?.user?.is_admin !== true || !hass.services?.[YC_DOMAIN]?.scan) return;
     const question = this._lang === 'pl'
-      ? 'Sprawdzić teraz składnię plików konfiguracji? Skan tylko czyta pliki (bez secrets.yaml) i aktualizuje sensory YAML Checker.'
-      : 'Check the configuration file syntax now? The scan only reads the files (never secrets.yaml) and updates the YAML Checker sensors.';
+      ? 'Sprawdzić teraz składnię plików konfiguracji? Skan tylko czyta pliki (wartości z secrets.yaml nigdzie nie pokazuje) i aktualizuje sensory YAML Checker.'
+      : 'Check the configuration file syntax now? The scan only reads the files (values from secrets.yaml are never shown) and updates the YAML Checker sensors.';
     if (!this.ownerDocument.defaultView.confirm(question)) return;
     const epoch = this._requestEpoch;
     this._smallScanBusy = true;
@@ -4756,9 +4761,9 @@ ${_RESPONSIVE_CONTROL_CSS}
             <div class="file-info">
               <div class="file-path">${this._breakable(f.path, /[_/]/g)}${f.critical ? '<span class="badge critical">' + this._t.critical + '</span>' : ''}</div>
               <div class="file-desc">${this._esc(this._fileDescription(f))}</div>
-              ${f.reason && (f.status === 'skipped' || f.reason === 'invalid_encoding') ? `<div class="file-desc file-reason" data-file-reason="${this._esc(f.reason)}">${this._esc(this._fileStatusReason(f))}</div>` : ''}
+              ${f.reason ? `<div class="file-desc file-reason" data-file-reason="${this._esc(f.reason)}">${this._esc(this._fileStatusReason(f))}</div>` : ''}
             </div>
-            <span class="file-status-icon" title="${this._esc(this._fileStatusReason(f))}">${f.status === 'pass' ? '✅' : f.status === 'fail' ? '❌' : f.status === 'skipped' ? '➖' : '❓'} ${this._esc(this._fileStatusLabel(f.status))}${f.status === 'fail' && Number.isInteger(f.line) ? ` ${f.line}${Number.isInteger(f.column) ? `:${f.column}` : ''}` : ''}</span>
+            <span class="file-status-icon" title="${this._esc(this._fileStatusReason(f))}">${f.status === 'pass' ? '✅' : f.status === 'fail' ? '❌' : f.status === 'skipped' ? '➖' : '❓'} ${this._esc(this._fileStatusLabel(f.status, f.reason))}${f.status === 'fail' && Number.isInteger(f.line) ? ` ${f.line}${Number.isInteger(f.column) ? `:${f.column}` : ''}` : ''}</span>
           </div>
         `;
   }
@@ -4822,7 +4827,7 @@ ${_RESPONSIVE_CONTROL_CSS}
           : `${outside} YAML ${outside === 1 ? 'file' : 'files'} in the configuration folder ${outside === 1 ? 'is' : 'are'} not included from configuration.yaml. HA does not load ${outside === 1 ? 'it' : 'them'}, so ${outside === 1 ? 'it is' : 'they are'} not part of the configuration or of this result (for example add-on configs or copies).`] : []),
         pl ? 'Śledzone: !include, !include_dir_named, !include_dir_list, !include_dir_merge_named, !include_dir_merge_list i pulpity w trybie YAML; tylko wewnątrz katalogu konfiguracji, bez dowiązań symbolicznych.'
           : 'Followed: !include, !include_dir_named, !include_dir_list, !include_dir_merge_named, !include_dir_merge_list and YAML-mode dashboards; only inside the configuration folder, never through symbolic links.',
-        pl ? 'secrets.yaml nigdy nie jest czytany; !secret nie jest rozwijany.' : 'secrets.yaml is never read; !secret is not resolved.',
+        pl ? 'Z secrets.yaml skan bierze tylko nazwy, żeby wykryć brakujący !secret; wartości nigdzie nie pokazuje.' : 'From secrets.yaml the scan uses only the names, to find a missing !secret; values are never shown.',
         configCheck];
     } else {
       const n = r.includeReferences;
@@ -4847,7 +4852,9 @@ ${_RESPONSIVE_CONTROL_CSS}
     return (labels[state] || labels.unknown)[this._lang === 'pl' ? 0 : 1];
   }
 
-  _fileStatusLabel(status) {
+  _fileStatusLabel(status, reason) {
+    // A reason on an error: it parses, but Home Assistant would not load it.
+    if (status === 'fail' && reason && reason !== 'invalid_encoding') return this._lang === 'pl' ? 'błąd' : 'error';
     const labels = {pass: ['składnia poprawna', 'syntax valid'], fail: ['błąd składni', 'syntax error'],
       skipped: ['pominięty', 'skipped'], unknown: ['niezweryfikowany', 'not verified']};
     return (labels[status] || labels.unknown)[this._lang === 'pl' ? 0 : 1];
@@ -4855,7 +4862,16 @@ ${_RESPONSIVE_CONTROL_CSS}
 
   _fileStatusReason(file) {
     const reasons = {
-      secret_file: ['Plik sekretów nie jest czytany', 'Secrets file is never read'],
+      secret_file: ['Wartości sekretów nie są pokazywane', 'Secret values are never shown'],
+      secret_missing: ['Brak tej nazwy z !secret w secrets.yaml', 'This !secret name is not in secrets.yaml'],
+      env_missing: ['Zmienna z !env_var nie jest ustawiona i nie ma wartości domyślnej', 'The !env_var variable is not set and has no default'],
+      unknown_tag: ['Nieznany znacznik YAML', 'Unknown YAML tag'],
+      bad_merge: ['Po << musi być mapa albo lista map', '<< needs a mapping or a list of mappings'],
+      bad_value: ['Nie da się odczytać wartości (np. nieistniejąca data)', 'A value cannot be read (for example an impossible date)'],
+      recursive_anchor: ['Kotwica zawiera samą siebie', 'An anchor contains itself'],
+      include_without_name: ['Znacznik !include bez nazwy pliku', 'Include tag without a file name'],
+      secrets_invalid: ['Błąd w secrets.yaml — Home Assistant nie odczyta z niego sekretów', 'Error in secrets.yaml — Home Assistant cannot read secrets from it'],
+      secrets_unreadable: ['Nie można odczytać secrets.yaml', 'secrets.yaml cannot be read'],
       missing: ['Brak pliku', 'File is missing'],
       unreadable_or_symlink: ['Plik niedostępny lub dowiązanie symboliczne', 'Unreadable file or symbolic link'],
       not_regular_file: ['To nie jest zwykły plik', 'Not a regular file'],

@@ -58,7 +58,7 @@
   "issues": {
     "yaml_syntax_error": {
       "title": "YAML syntax error",
-      "description": "The last file scan found a YAML syntax error, for example a missing space after a colon, wrong indentation or a quote that is not closed. Home Assistant may not load that file at the next restart or reload.\n\nWhat to do: open YAML Checker → **Files** to see the file and line, correct it, save it and scan again (the **Check** button or the **Scan System** button in the card). This repair disappears by itself when a scan finds no syntax errors."
+      "description": "The last file scan found a YAML syntax error or something else Home Assistant cannot load, for example a missing space after a colon, wrong indentation, a quote that is not closed or a `!secret` that is not in secrets.yaml. Home Assistant may not load that file at the next restart or reload.\n\nWhat to do: open YAML Checker → **Files** to see the file and line, correct it, save it and scan again (the **Check** button or the **Scan System** button in the card). This repair disappears by itself when a scan finds no syntax errors."
     },
     "config_unreadable": {
       "title": "Cannot read configuration.yaml",
@@ -72,7 +72,7 @@
   "services": {
     "scan": {
       "name": "Scan configuration files",
-      "description": "Runs the read-only YAML syntax scan (administrators only). It starts at configuration.yaml and follows !include and !include_dir_* (packages included) inside the configuration folder, and returns how many files were checked and not covered, error and warning counts, and file and line locations. Never opens secrets.yaml and never returns file contents.",
+      "description": "Runs the read-only YAML syntax scan (administrators only). It starts at configuration.yaml and follows !include and !include_dir_* (packages included) inside the configuration folder, and returns how many files were checked and not covered, error and warning counts, and file and line locations. It also reports what Home Assistant's YAML loader would refuse, such as a missing !secret. From secrets.yaml it uses only the names; no values or file contents are returned.",
       "fields": {
         "max_issues": {
           "name": "Maximum issues",

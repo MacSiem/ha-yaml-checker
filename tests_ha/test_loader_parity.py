@@ -1,6 +1,7 @@
 """The file scan and Home Assistant's own YAML loader agree on what loads."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import sys
 
@@ -30,12 +31,29 @@ SAMPLES = {
     "include_dir_merge_list": "a: !include_dir_merge_list d\n", "include_dir_merge_named": "a: !include_dir_merge_named d\n",
     "include_tab": "a:\t!include inc.yaml\n",
 }
-# Known differences: the scan reads syntax and structure and constructs no value,
-# so what only Home Assistant's constructors refuse passes it.
-CONSTRUCTOR_ONLY = {
-    "secret_unknown": "a: !secret nope\n", "env_missing": "a: !env_var YC_SURELY_NOT_SET\n", "unknown_tag": "a: !nope x\n",
-    "merge_scalar": "a:\n  <<: 1\n", "impossible_date": "a: 2024-13-45\n", "include_without_name": "a: !include\n",
+# What only Home Assistant's constructors refuse; the parser alone accepts all of it.
+REFUSED = {
+    "secret_unknown": "a: !secret nope\n", "secret_empty": "a: !secret\n", "secret_logger": "a: !secret logger\n",
+    "secret_list": "a: !secret [token]\n", "secret_after_include": "a: !include inc.yaml\nb: !secret nope\n",
+    "env_missing": "a: !env_var YC_SURELY_NOT_SET\n", "env_empty": "a: !env_var\n",
+    "unknown_tag": "a: !nope x\n", "unknown_tag_map": "a: !lambda {b: 1}\n", "unknown_yaml_tag": "a: !!python/name:os.system x\n",
+    "merge_scalar": "a:\n  <<: 1\n", "merge_list_of_scalars": "a: {<<: [1, 2]}\n", "merge_alias_scalar": "a: &x 1\nb: {<<: *x}\n",
+    "merge_include": "a: {<<: !include inc.yaml}\n", "merge_as_value": "a: <<\n", "value_sign": "a: =\n",
+    "impossible_date": "a: 2024-13-45\n", "impossible_time": "a: 2024-01-01 25:00:00\n", "impossible_int": "a: 0x_\n",
+    "impossible_key": "2024-02-30: 1\n", "explicit_int": "a: !!int abc\n", "explicit_bool": "a: !!bool maybe\n",
+    "recursive_list": "a: &x [*x]\n", "recursive_map": "a: &x {b: *x}\n", "recursive_deeper": "a: &x\n  b: [1, {c: *x}]\n",
+    "include_without_name": "a: !include\n", "include_dir_without_name": "a: !include_dir_list\n",
+    "include_of_a_list": "a: !include [inc.yaml]\n", "pairs_of_two": "a: !!pairs [{b: 1, c: 2}]\n",
 }
+ACCEPTED = {
+    "secret_in_key": "!secret token : 1\n", "env_set": "a: !env_var YC_PARITY_SET\n", "env_default_words": "a: !env_var YC_NOPE two words\n",
+    "pairs_list_key": "a: !!pairs [{[1, 2]: 3}]\n", "omap_list_key": "a: !!omap [{? [1] : 2}]\n", "set": "a: !!set {b, c}\n",
+    "explicit_ok": "a: !!str 1\nb: !!int '2'\nc: !!map {d: !!seq [1]}\n", "real_date": "a: 2024-02-29\nb: 2024-01-01 23:59:59\n",
+    "numbers": "a: -12\nb: .5\nc: 1.2.3\nd: 0x1F\ne: +1_000\nf: 1:30\ng: 2024-13\n",
+    "quoted_specials": "a: '2024-13-45'\nb: '<<'\nc: \"=\"\n", "merge_of_merge": "a: &x {k: 1}\nb: &y {<<: *x}\nc: {<<: [*y, {z: 1}]}\n",
+    "shared_anchor": "a: &x [1]\nb: [*x, *x]\n", "input_anywhere": "a: !input foo\n",
+}
+SAMPLES.update(ACCEPTED)
 
 
 def verdicts(root: Path, content: str) -> tuple[bool, str]:
@@ -51,7 +69,8 @@ def verdicts(root: Path, content: str) -> tuple[bool, str]:
 
 @pytest.fixture
 def config(tmp_path: Path) -> Path:
-    (tmp_path / "secrets.yaml").write_text("token: x\n")
+    os.environ["YC_PARITY_SET"] = "x"
+    (tmp_path / "secrets.yaml").write_text("token: x\nlogger: debug\n")
     (tmp_path / "inc.yaml").write_text("k: 1\n")
     (tmp_path / "d").mkdir()
     (tmp_path / "d" / "one.yaml").write_text("k: 1\n")
@@ -65,10 +84,10 @@ def test_scan_agrees_with_home_assistant(config: Path) -> None:
     assert differences == {}
 
 
-def test_the_known_differences_stay_the_only_kind(config: Path) -> None:
-    for name, content in CONSTRUCTOR_ONLY.items():
-        loads, status = verdicts(config, content)
-        assert (loads, status) == (False, "pass"), name
+def test_what_home_assistant_refuses_is_an_error(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("YC_SURELY_NOT_SET", raising=False)
+    assert {name: verdicts(config, content) for name, content in REFUSED.items()
+            if verdicts(config, content) != (False, "fail")} == {}
 
 
 def test_without_libyaml_both_use_the_python_parser(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -76,10 +95,12 @@ def test_without_libyaml_both_use_the_python_parser(config: Path, monkeypatch: p
     loader = sys.modules.get("annotatedyaml.loader") or sys.modules[load_yaml.__module__]
     monkeypatch.setattr(loader, "HAS_C_LOADER", False)
     monkeypatch.setattr(syntax, "C_LOADER", None)
+    monkeypatch.setattr(syntax, "_C_BUILDER", None, raising=False)
     differences = {name: (loads, status) for name, content in SAMPLES.items()
                    for loads, status in [verdicts(config, content)] if status != ("pass" if loads else "fail")}
     assert differences == {}
     assert verdicts(config, SAMPLES["tab_after_colon"]) == (False, "fail")
+    assert {name for name, content in REFUSED.items() if verdicts(config, content) != (False, "fail")} == set()
 
 
 async def test_a_list_that_was_not_established_reaches_the_sensor_and_the_restart(hass) -> None:
@@ -103,3 +124,56 @@ async def test_a_list_that_was_not_established_reaches_the_sensor_and_the_restar
     (folder / "configuration.yaml").write_text("a: 1\n")
     await coordinator.async_scan()
     assert coordinator.list_incomplete is False and "list_incomplete" not in stored[-1]
+
+
+def tree_verdicts(root: Path, files: dict[str, str]) -> tuple[bool, dict[str, str]]:
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content.encode("utf-8", "surrogateescape"))
+    try:
+        load_yaml(str(root / "configuration.yaml"), Secrets(root))
+        loads = True
+    except Exception:  # noqa: BLE001
+        loads = False
+    return loads, {row["file"]: row["status"] for row in syntax.scan_files(root)["files"]}
+
+
+ROOT = "configuration.yaml"
+INC = "a: !include sub/x.yaml\n"
+TREES = {
+    "secret_of_the_subfolder": {ROOT: INC, "sub/x.yaml": "k: !secret own\n", "sub/secrets.yaml": "own: 1\n"},
+    "secret_of_a_folder_above": {ROOT: "a: !include sub/deep/x.yaml\n", "sub/deep/x.yaml": "k: !secret up\n", "secrets.yaml": "up: 1\n", "sub/secrets.yaml": "other: 2\n"},
+    "secret_of_a_folder_below": {ROOT: "k: !secret own\n", "sub/secrets.yaml": "own: 1\n"},
+    "secret_of_a_sibling": {ROOT: INC, "sub/x.yaml": "k: !secret own\n", "other/secrets.yaml": "own: 1\n"},
+    "secret_through_dot_dot": {ROOT: INC, "sub/x.yaml": "b: !include ../y.yaml\n", "y.yaml": "k: !secret own\n", "sub/secrets.yaml": "own: 1\n"},
+    "secret_in_a_dir_include": {ROOT: "a: !include_dir_named pk\n", "pk/sub/one.yaml": "k: !secret own\n", "pk/sub/secrets.yaml": "own: 1\n"},
+    "package_without_the_secret": {ROOT: "homeassistant:\n  packages: !include_dir_named packages\n", "packages/p.yaml": "k: !secret nope\n"},
+    "merge_list_dir": {ROOT: "a: !include_dir_merge_list d2\n", "d2/one.yaml": "- !secret nope\n"},
+    "merge_named_dir": {ROOT: "a: !include_dir_merge_named d2\n", "d2/one.yaml": "k: !env_var YC_SURELY_NOT_SET\n"},
+    "list_dir": {ROOT: "a: !include_dir_list d2\n", "d2/one.yaml": "k: !nope x\n"},
+    "secrets_in_a_dir_is_not_included": {ROOT: "a: !include_dir_named d2\n", "d2/secrets.yaml": "k: !nope x\n", "d2/one.yaml": "a: 1\n"},
+    "secret_file_that_is_an_include": {ROOT: INC, "sub/x.yaml": "k: !secret own\n", "sub/secrets.yaml": "!include ../common.yaml\n", "common.yaml": "own: 1\n"},
+    "secrets_include_of_nothing": {ROOT: "k: !secret token\n", "secrets.yaml": "!include gone.yaml\n"},
+    "secrets_empty": {ROOT: "k: !secret token\n", "secrets.yaml": ""},
+    "secrets_list": {ROOT: "k: !secret token\n", "secrets.yaml": "- token\n"},
+    "secrets_broken": {ROOT: "k: !secret token\n", "secrets.yaml": "token: [\n"},
+    "secrets_not_utf8": {ROOT: "k: !secret token\n", "secrets.yaml": "token: \udcff\n"},
+    "secrets_using_a_secret": {ROOT: "k: !secret token\n", "secrets.yaml": "token: !secret other\n"},
+    "secrets_impossible_value": {ROOT: "k: !secret token\n", "secrets.yaml": "token: 2024-13-45\n"},
+    "broken_secrets_nobody_needs": {ROOT: "a: 1\n", "secrets.yaml": "token: [\n"},
+    "broken_secrets_above_a_found_one": {ROOT: INC, "sub/x.yaml": "k: !secret own\n", "sub/secrets.yaml": "own: 1\n", "secrets.yaml": "token: [\n"},
+    "no_secrets_at_all": {ROOT: "k: !secret token\n"},
+    "blueprint": {ROOT: "a: !include blueprints/b.yaml\n", "blueprints/b.yaml": "blueprint: {input: {foo: null}}\ntrigger: !input foo\n"},
+    "outside_the_tree": {ROOT: "a: 1\n", "esphome/dev.yaml": "k: !lambda x\np: !secret nope\n", "custom.yaml": "a: 2024-13-45\n"},
+}
+
+
+@pytest.mark.parametrize("name", TREES)
+def test_whole_trees_agree(name: str, tmp_path: Path) -> None:
+    loads, rows = tree_verdicts(tmp_path, TREES[name])
+    failed = sorted(file for file, status in rows.items() if status == "fail")
+    assert loads is not bool(failed), failed
+    if name.startswith(("secrets_", "broken_")) and failed:
+        # One understandable error on the secrets file, none per use.
+        assert failed == ["sub/secrets.yaml" if name == "secret_file_that_is_an_include" else "secrets.yaml"]

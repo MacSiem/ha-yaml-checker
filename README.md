@@ -49,8 +49,8 @@ tabs, layout and optional support link; they do not change your HA configuration
    `scripts.yaml`, etc.) by name. With the integration, administrators can
    parse every file Home Assistant loads from `configuration.yaml` through
    `!include` and packages, on the HA server. Each file gets `pass`, `fail`,
-   or `skipped` with an error location but no content. `secrets.yaml` is
-   never read. This is syntax, not a replacement for HA's aggregate Config
+   or `skipped` with an error location but no content. From `secrets.yaml`
+   only the secret names are used. This is what the YAML loader accepts, not a replacement for HA's aggregate Config
    Check; see [What the file scan covers](#what-the-file-scan-covers).
 4. **Paste tab.** Client-side heuristic advice is shown separately
    from YAML syntax. Administrators can use the integration settings to allow other signed-in
@@ -351,7 +351,19 @@ Each file gets a YAML syntax result with the file and line of an error.
 - Only paths inside the configuration folder are read. `..` or an absolute
   path that leaves it is rejected, and symbolic links are never followed;
   such an include is reported as a warning at its file and line.
-- `secrets.yaml` is never opened, in any folder; `!secret` stays as written.
+- Besides syntax, a file is an error when Home Assistant's YAML loader would
+  refuse it: a `!secret` name that no `secrets.yaml` has (searched like Home
+  Assistant does, from the file's folder up to the configuration folder), an
+  `!env_var` that is not set and has no default, an unknown tag, a `<<` merge
+  of something that is not a mapping, an impossible date, an anchor that
+  contains itself or an `!include` without a name.
+- From `secrets.yaml` only the names are used; values are never shown, stored or
+  logged. A `secrets.yaml` that is broken or cannot be read is one error of its
+  own (one reached through a symbolic link is a warning, because the scan does
+  not follow links).
+- **No errors** means that every file Home Assistant loads through includes
+  was checked and its YAML loader can read it. It does not check integration
+  schemas or entity IDs, so Home Assistant can still reject a setting.
 - A missing include target, an unreadable or too large file (over 2 MB), an
   include loop or more than 20 nested levels is a warning, not an error, and
   makes the coverage partial. An `!include_dir_*` folder that does not exist
@@ -403,7 +415,7 @@ to `max_issues` (default 20, maximum 50) items with `file` (relative to the
 configuration folder), `line`, `column`, `severity` and a fixed `message`. An
 include that could not be followed is reported at the file and line of the
 `!include`. The response never contains file contents, absolute paths or
-secret values; `secrets.yaml` is never read.
+secret values.
 
 Scan nightly and notify when errors are found:
 
@@ -495,7 +507,7 @@ own HA instance.
 **Why does the Files tab say the status of every file is unknown?**
 The standalone Dashboard card has no file access, so it cannot check them.
 The integration parses the files `configuration.yaml` includes inside HA and
-reports only syntax status. It never reads `secrets.yaml`; see
+reports only status and position. From `secrets.yaml` it uses only the names; see
 [What the file scan covers](#what-the-file-scan-covers). Use the Config tab for
 HA's aggregate configuration validation.
 
